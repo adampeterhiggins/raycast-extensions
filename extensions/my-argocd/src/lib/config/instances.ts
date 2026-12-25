@@ -218,6 +218,24 @@ export function upsertInstance(instances: ArgoInstance[], instance: ArgoInstance
   return next;
 }
 
+/** Names the instance a shortcut opens. */
+export interface InstanceReference {
+  instanceId?: string;
+  instanceName?: string;
+}
+
+/**
+ * Finds the instance a shortcut was made for. By id first, so renaming it doesn't break the
+ * shortcut, then by name, because the id differs on every Mac and Raycast can sync shortcuts.
+ */
+export function findInstance(instances: ArgoInstance[], reference: InstanceReference): ArgoInstance | undefined {
+  const name = reference.instanceName?.toLowerCase();
+  return (
+    instances.find((candidate) => candidate.id === reference.instanceId) ??
+    instances.find((candidate) => candidate.name.toLowerCase() === name)
+  );
+}
+
 export function removeInstance(instances: ArgoInstance[], id: string): ArgoInstance[] {
   return instances.filter((candidate) => candidate.id !== id);
 }

@@ -75,7 +75,7 @@ Open a link of this form to add or update instances, matched by name. Raycast sh
 and asks first. The link can't carry a credential.
 
 ```
-raycast://extensions/pixibixi/my-argocd/manage-instances?launchContext=<URL-encoded JSON>
+raycast://extensions/pixibixi/my-argocd/manage-instances?context=<URL-encoded JSON>
 ```
 
 ```json
@@ -96,6 +96,12 @@ raycast://extensions/pixibixi/my-argocd/manage-instances?launchContext=<URL-enco
   ]
 }
 ```
+
+## ⚡ A hotkey for each instance
+
+In **Manage Instances**, choose **Create Quicklink for Instance**. The quicklink opens Search
+Applications on that instance alone. In Raycast's settings, find it under Quicklinks and give it a
+hotkey or an alias.
 
 ## 🔐 Authentication
 

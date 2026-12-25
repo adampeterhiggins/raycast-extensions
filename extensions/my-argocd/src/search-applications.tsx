@@ -1,6 +1,6 @@
-import { Action, ActionPanel, Icon, List, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Icon, List, Toast, showToast, useNavigation, type LaunchProps } from "@raycast/api";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ArgoInstance } from "./lib/config/instances";
+import { findInstance, type ArgoInstance, type InstanceReference } from "./lib/config/instances";
 import { InstanceForm } from "./ui/InstanceForm";
 import { ApplicationListView } from "./ui/ApplicationListView";
 import { loginToInstance } from "./ui/loginToInstance";
@@ -11,7 +11,7 @@ import { useAutoLogin } from "./ui/useAutoLogin";
 
 const ALL_SCOPE = "all";
 
-export default function SearchApplications() {
+export default function SearchApplications({ launchContext }: LaunchProps<{ launchContext?: InstanceReference }>) {
   const { push } = useNavigation();
   const [instances, setInstances] = useState<ArgoInstance[]>([]);
   const [recentKeys, setRecentKeys] = useState<string[]>([]);
@@ -23,10 +23,19 @@ export default function SearchApplications() {
       const [stored, recents, savedScope] = await Promise.all([loadInstances(), loadRecentKeys(), loadScope()]);
       setInstances(stored);
       setRecentKeys(recents);
-      setScope(savedScope);
+      // A shortcut picks the instance for this launch only, and leaves the remembered one alone.
+      const wanted = launchContext && findInstance(stored, launchContext);
+      setScope(wanted?.enabled ? wanted.id : savedScope);
       setReady(true);
+      if (launchContext && !wanted?.enabled) {
+        await showToast({
+          style: Toast.Style.Failure,
+          title: `${wanted?.name ?? launchContext.instanceName ?? "That instance"} is not available`,
+          message: wanted ? "It is excluded from searches." : "Create its shortcut again from Manage Instances.",
+        });
+      }
     })();
-  }, []);
+  }, [launchContext]);
 
   const enabled = useMemo(() => instances.filter((instance) => instance.enabled), [instances]);
   const scoped = useMemo(
