@@ -7,6 +7,9 @@ import type { ArgoInstance } from "./lib/config/instances";
 import { rankAppSets } from "./lib/search/score";
 import { AppSetApplications } from "./ui/AppSetApplications";
 import { makeCache, makeClient } from "./ui/deps";
+import { FailedInstanceItem } from "./ui/FailedInstanceItem";
+import { loginToInstance } from "./ui/loginToInstance";
+import { CopyArgoUrlAction, OpenInArgoAction } from "./ui/openInArgo";
 import { readPreferences } from "./ui/preferences";
 import { loadInstances, loadScope, saveScope } from "./ui/storage";
 import { environmentColor } from "./ui/statusVisuals";
@@ -78,7 +81,12 @@ export default function SearchApplicationSets() {
   }, [ranked]);
 
   const showInstance = states.length > 1;
-  const authFailures = states.filter((state) => state.error instanceof AuthError);
+
+  async function login(instance: ArgoInstance) {
+    if (await loginToInstance(instance)) {
+      refresh();
+    }
+  }
 
   return (
     <List
@@ -104,17 +112,9 @@ export default function SearchApplicationSets() {
       }
     >
       <List.EmptyView
-        icon={authFailures.length > 0 ? Icon.Key : Icon.Layers}
-        title={
-          authFailures.length > 0
-            ? `${authFailures.map((state) => state.instance.name).join(", ")} needs authentication`
-            : emptyTitle(instances.length, apps.length, query)
-        }
-        description={
-          authFailures.length > 0
-            ? authFailures.map((state) => state.error?.message ?? "").join("\n")
-            : emptyDescription(instances.length, apps.length, query)
-        }
+        icon={Icon.Layers}
+        title={emptyTitle(instances.length, apps.length, query)}
+        description={emptyDescription(instances.length, apps.length, query)}
         actions={
           <ActionPanel>
             <Action title="Refresh" icon={Icon.ArrowClockwise} onAction={refresh} />
@@ -136,7 +136,7 @@ export default function SearchApplicationSets() {
             {rows.map((appSet) => {
               const rollup = rollupAppSet(apps, appSet);
               const known = counted.has(appSet.instanceId);
-              const url = makeClient(state.instance).appSetUrl(appSet.name, appSet.namespace);
+              const path = makeClient(state.instance).appSetPath(appSet.name, appSet.namespace);
               return (
                 <List.Item
                   key={appSetKey(appSet)}
@@ -187,15 +187,11 @@ export default function SearchApplicationSets() {
                             )
                           }
                         />
-                        <Action.OpenInBrowser title="Open in ArgoCD" url={url} />
+                        <OpenInArgoAction instance={state.instance} path={path} />
                       </ActionPanel.Section>
                       <ActionPanel.Section>
                         <Action.CopyToClipboard title="Copy ApplicationSet Name" content={appSet.name} />
-                        <Action.CopyToClipboard
-                          title="Copy ArgoCD URL"
-                          content={url}
-                          shortcut={Keyboard.Shortcut.Common.Copy}
-                        />
+                        <CopyArgoUrlAction instance={state.instance} path={path} />
                         <Action
                           title="Refresh"
                           icon={Icon.ArrowClockwise}
@@ -208,6 +204,14 @@ export default function SearchApplicationSets() {
                 />
               );
             })}
+            {state.error && (rows.length === 0 || state.error instanceof AuthError) ? (
+              <FailedInstanceItem
+                instance={state.instance}
+                error={state.error}
+                onLogin={(instance) => void login(instance)}
+                onRetry={refresh}
+              />
+            ) : null}
           </List.Section>
         );
       })}

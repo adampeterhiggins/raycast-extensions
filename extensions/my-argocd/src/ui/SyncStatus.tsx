@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppDetail, AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
 import { makeClient } from "./deps";
+import { OpenInArgoAction } from "./openInArgo";
 import { healthIcon, phaseIcon, syncIcon } from "./statusVisuals";
 
 const POLL_MS = 2000;
@@ -88,11 +89,11 @@ export function SyncStatus({ app, instance }: Props) {
   }, [app.name, app.namespace, instance]);
 
   const phase = detail?.phase;
-  const url = makeClient(instance).appUrl(app.name, app.namespace);
+  const path = makeClient(instance).appPath(app.name, app.namespace);
 
   const actions = (
     <ActionPanel>
-      <Action.OpenInBrowser title="Open in ArgoCD" url={url} />
+      <OpenInArgoAction instance={instance} path={path} />
       {watching ? <Action title="Stop Watching" icon={Icon.Stop} onAction={stop} /> : null}
       <Action title="Back" icon={Icon.ArrowLeft} onAction={pop} />
     </ActionPanel>

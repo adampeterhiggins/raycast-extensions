@@ -24,11 +24,6 @@ describe("nextAutoLogin", () => {
     expect(nextAutoLogin([{ instance: a, error: expired("a") }], new Set())).toBe(a);
   });
 
-  it("covers the argocd CLI mode too", () => {
-    const a = instance("a", "cli");
-    expect(nextAutoLogin([{ instance: a, error: expired("a") }], new Set())).toBe(a);
-  });
-
   it("leaves an instance that never had a session to the explicit action", () => {
     expect(nextAutoLogin([{ instance: instance("a"), error: missing("a") }], new Set())).toBeUndefined();
   });

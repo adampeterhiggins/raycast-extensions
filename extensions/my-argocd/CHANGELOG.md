@@ -1,3 +1,16 @@
+## [My Argo CD] - 2026-12-25
+
+A fork of the Raycast Store's ArgoCD extension.
+
+- Servers can be reached through a Kubernetes port forward that the extension starts, reuses and stops.
+- Sign-in works through a port forward, including when the server's own address is not reachable.
+- Sync is available on production instances, behind the same confirmation. It can be turned off per instance.
+- Signing in through the bundled Dex no longer ends the `argocd` CLI's session, unless you choose to renew
+  in the background.
+- Several instances can be added from a link, after a confirmation.
+- An instance that needs signing in to, or can't be reached, has its own row instead of only a subtitle.
+- Added a canary environment. Removed the mode that used the `argocd` CLI's session.
+
 ## [Sign-in after expiry] - 2026-12-10
 
 - When a single sign-on or argocd CLI session expires or is revoked, Search Applications now

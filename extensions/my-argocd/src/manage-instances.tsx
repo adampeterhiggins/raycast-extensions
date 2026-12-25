@@ -11,22 +11,67 @@ import {
   showToast,
   useNavigation,
   Keyboard,
+  type LaunchProps,
 } from "@raycast/api";
+import { randomUUID } from "node:crypto";
 import { useCallback, useEffect, useState } from "react";
 import { UNKNOWN_REACHABILITY, type Reachability } from "./lib/argocd/probe";
-import { instanceHost, removeInstance, upsertInstance, type ArgoInstance } from "./lib/config/instances";
+import { needsLogin } from "./lib/auth/session";
+import { applyImport, describeImport } from "./lib/config/importInstances";
+import {
+  activePortForward,
+  instanceAddress,
+  removeInstance,
+  upsertInstance,
+  type ArgoInstance,
+} from "./lib/config/instances";
 import { InstanceForm } from "./ui/InstanceForm";
-import { loginWithSso } from "./ui/oidcLogin";
-import { clearSecrets, clearSsoSession, readApiToken, readSsoSession, writeApiToken, writeSsoSession } from "./ui/deps";
-import { probe, ssoLogin } from "./ui/deps";
+import {
+  clearSecrets,
+  clearSsoSession,
+  isPortForwardRunning,
+  probe,
+  readApiToken,
+  readSsoSession,
+  stopPortForward,
+  writeApiToken,
+} from "./ui/deps";
+import { loginToInstance } from "./ui/loginToInstance";
+import { OpenInArgoAction } from "./ui/openInArgo";
 import { loadInstances, loadReachability, saveInstances, saveReachability } from "./ui/storage";
 import { environmentColor, reachabilityIcon, reachabilityText } from "./ui/statusVisuals";
 
-export default function ManageInstances() {
+interface ManageLaunchContext {
+  /** Instances to add or update, from a deeplink. Confirmed before anything is saved. */
+  importInstances?: unknown;
+}
+
+async function importInstances(existing: ArgoInstance[], input: unknown): Promise<ArgoInstance[]> {
+  try {
+    const { instances, imported } = applyImport(existing, input, () => randomUUID());
+    const confirmed = await confirmAlert({
+      title: imported.length === 1 ? "Import this instance?" : `Import these ${imported.length} instances?`,
+      message: describeImport(existing, imported),
+      icon: Icon.Download,
+      primaryAction: { title: "Import" },
+    });
+    if (!confirmed) {
+      return existing;
+    }
+    await saveInstances(instances);
+    await showToast({ style: Toast.Style.Success, title: `Imported ${imported.map(({ name }) => name).join(", ")}` });
+    return instances;
+  } catch (error) {
+    await showToast({ style: Toast.Style.Failure, title: "Nothing was imported", message: (error as Error).message });
+    return existing;
+  }
+}
+
+export default function ManageInstances({ launchContext }: LaunchProps<{ launchContext?: ManageLaunchContext }>) {
   const { push } = useNavigation();
   const [instances, setInstances] = useState<ArgoInstance[]>([]);
   const [reachability, setReachability] = useState<Record<string, Reachability>>({});
-  /** Whether each single sign-on instance currently holds a session that can be renewed. */
+  /** Whether each single sign-on instance currently holds a session that still works or can be renewed. */
   const [signedIn, setSignedIn] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
 
@@ -41,7 +86,7 @@ export default function ManageInstances() {
         .filter((instance) => instance.authMode === "sso")
         .map(async (instance) => {
           const session = await readSsoSession(instance.id).catch(() => undefined);
-          return [instance.id, session?.refreshToken !== undefined] as const;
+          return [instance.id, !needsLogin(session, Date.now())] as const;
         }),
     );
     setSignedIn(Object.fromEntries(entries));
@@ -56,19 +101,23 @@ export default function ManageInstances() {
 
   useEffect(() => {
     void (async () => {
-      const stored = await loadInstances();
+      let stored = await loadInstances();
       setInstances(stored);
+      if (launchContext?.importInstances !== undefined) {
+        stored = await importInstances(stored, launchContext.importInstances);
+        setInstances(stored);
+      }
       setReachability(await loadReachability());
       setLoading(false);
       await refreshSessions(stored);
       await checkAll(stored);
     })();
-  }, [checkAll, refreshSessions]);
+  }, [checkAll, refreshSessions, launchContext]);
 
   async function remove(instance: ArgoInstance) {
     const confirmed = await confirmAlert({
       title: `Remove ${instance.name}?`,
-      message: "The extension stops querying it. Nothing changes on the ArgoCD server itself.",
+      message: "The extension stops querying it. Nothing changes on the Argo CD server itself.",
       icon: Icon.Trash,
       primaryAction: { title: "Remove", style: Alert.ActionStyle.Destructive },
     });
@@ -78,34 +127,24 @@ export default function ManageInstances() {
     await persist(removeInstance(instances, instance.id));
     // The stored credentials have no other owner, so they go with the instance.
     await clearSecrets(instance.id).catch(() => undefined);
+    await stopPortForward(instance.id).catch(() => undefined);
     await showToast({ style: Toast.Style.Success, title: `Removed ${instance.name}` });
   }
 
-  /**
-   * The browser login. It runs once per instance; everything after it is silent, which is the
-   * whole reason this mode exists.
-   */
-  async function loginSso(instance: ArgoInstance) {
-    const toast = await showToast({
-      style: Toast.Style.Animated,
-      title: `Signing in to ${instance.name}`,
-      message: "Finish the sign-in in your browser.",
-    });
-    try {
-      const { session, settings } = await loginWithSso(instance);
-      await writeSsoSession(instance.id, session);
-      toast.style = Toast.Style.Success;
-      toast.title = `Signed in to ${instance.name}`;
-      toast.message = settings.usesCliClient
-        ? "The session will renew itself from now on."
-        : "Signed in through the web client. If renewal fails, set oidc.cliClientID in argocd-cm.";
+  async function login(instance: ArgoInstance) {
+    if (await loginToInstance(instance)) {
       await refreshSessions(instances);
       await checkAll([instance]);
-    } catch (error) {
-      toast.style = Toast.Style.Failure;
-      toast.title = "Sign-in did not complete";
-      toast.message = (error as Error).message;
     }
+  }
+
+  async function disconnect(instance: ArgoInstance) {
+    const running = await isPortForwardRunning(instance.id);
+    await stopPortForward(instance.id);
+    await showToast({
+      style: Toast.Style.Success,
+      title: running ? `Disconnected ${instance.name}` : `${instance.name} was not connected`,
+    });
   }
 
   async function signOut(instance: ArgoInstance) {
@@ -114,32 +153,12 @@ export default function ManageInstances() {
     await showToast({ style: Toast.Style.Success, title: `Signed out of ${instance.name}` });
   }
 
-  async function login(instance: ArgoInstance) {
-    const host = instanceHost(instance);
-    const toast = await showToast({
-      style: Toast.Style.Animated,
-      title: `Logging in to ${host}`,
-      message: "Finish the login in your browser.",
-    });
-    try {
-      await ssoLogin(host);
-      toast.style = Toast.Style.Success;
-      toast.title = `Logged in to ${host}`;
-      toast.message = undefined;
-      await checkAll([instance]);
-    } catch (error) {
-      toast.style = Toast.Style.Failure;
-      toast.title = "SSO login did not complete";
-      toast.message = (error as Error).message;
-    }
-  }
-
   return (
     <List isLoading={loading} searchBarPlaceholder="Filter instances">
       <List.EmptyView
         icon={Icon.Plus}
-        title="No ArgoCD instance configured"
-        description="Add the server URL of each ArgoCD you want to search. Nothing is stored outside this Mac."
+        title="No Argo CD instance configured"
+        description="Add each Argo CD you want to search, by its address or through a Kubernetes port forward."
         actions={
           <ActionPanel>
             <Action
@@ -157,9 +176,9 @@ export default function ManageInstances() {
             key={instance.id}
             icon={reachabilityIcon(state)}
             title={instance.name}
-            subtitle={instance.baseUrl}
+            subtitle={instanceAddress(instance)}
             accessories={[
-              { text: reachabilityText(state) },
+              { text: reachabilityText(state, activePortForward(instance) !== undefined) },
               {
                 tag: {
                   value: instance.allowWrite ? "write enabled" : "read-only",
@@ -170,15 +189,11 @@ export default function ManageInstances() {
               ...(instance.authMode === "sso"
                 ? [
                     {
-                      // A session with a refresh token needs nothing further; without one the
-                      // operator has to sign in, and that is worth seeing before it fails.
+                      // Worth seeing before a request fails.
                       tag: {
                         value: signedIn[instance.id] ? "signed in" : "sign in needed",
                         color: signedIn[instance.id] ? Color.Green : Color.Orange,
                       },
-                      tooltip: signedIn[instance.id]
-                        ? "The session renews itself silently."
-                        : "No renewable session yet. Use Log in with single sign-on.",
                     },
                   ]
                 : []),
@@ -211,7 +226,7 @@ export default function ManageInstances() {
                     <Action
                       title="Log in with Single Sign-On"
                       icon={Icon.Fingerprint}
-                      onAction={() => void loginSso(instance)}
+                      onAction={() => void login(instance)}
                     />
                   ) : null}
                   {instance.authMode === "sso" ? (
@@ -222,19 +237,13 @@ export default function ManageInstances() {
                       onAction={() => void signOut(instance)}
                     />
                   ) : null}
-                  {/* Three modes, three actions. This was `cli ? login : token`, so an `sso`
-                      instance fell into the else and was offered a token its provider never
-                      reads: a stored credential and a reported success that cannot authenticate
-                      anything. */}
                   {instance.authMode === "token" ? (
                     <Action
                       title="Set API Token"
                       icon={Icon.Key}
                       onAction={() => push(<TokenForm instance={instance} />)}
                     />
-                  ) : (
-                    <Action title="Sign in" icon={Icon.Person} onAction={() => void login(instance)} />
-                  )}
+                  ) : null}
                   {instance.authMode === "token" ? (
                     <Action
                       title="Clear API Token"
@@ -248,7 +257,14 @@ export default function ManageInstances() {
                   ) : null}
                 </ActionPanel.Section>
                 <ActionPanel.Section>
-                  <Action.OpenInBrowser title="Open ArgoCD" url={instance.baseUrl} />
+                  <OpenInArgoAction instance={instance} title="Open Argo CD" />
+                  {activePortForward(instance) ? (
+                    <Action
+                      title="Disconnect Port Forward"
+                      icon={Icon.Plug}
+                      onAction={() => void disconnect(instance)}
+                    />
+                  ) : null}
                   <Action
                     title="Add Instance"
                     icon={Icon.Plus}

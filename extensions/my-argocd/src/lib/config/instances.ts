@@ -4,25 +4,39 @@
  * internal topology in the repository.
  *
  * parseInstances reads storage a user can edit, so it repairs what it can and drops the rest
- * rather than throwing. The production write guard is applied on read as well as on write, so
- * hand-editing storage cannot turn a production instance into a writable one.
+ * rather than throwing.
  */
 
-export type Environment = "prod" | "preprod" | "dev";
+import { describePortForward, parsePortForward, portForwardKey, type PortForward } from "../kube/portForward";
+
+export type Environment = "prod" | "preprod" | "canary" | "dev";
 
 /**
- * `sso` runs the OIDC login from the extension and renews silently from the refresh token,
- * which is the only mode that never asks for anything again. `cli` reuses whatever session the
- * argocd binary holds. `token` reads a token this extension stored.
+ * `sso` runs the browser login from the extension. `token` reads a token this extension stored.
+ *
+ * The original extension could also reuse the argocd CLI's session. That is left out on purpose:
+ * it spends the CLI's refresh token without writing the new one back, and a provider that rotates
+ * them, as the bundled Dex does, then ends the CLI's own session.
  */
-export type AuthMode = "sso" | "cli" | "token";
+export type AuthMode = "sso" | "token";
+
+export type Connection = "direct" | "port-forward";
 
 export interface ArgoInstance {
   id: string;
   name: string;
+  /** Empty for an instance that has only ever been reached through a port forward. */
   baseUrl: string;
+  /** Absent means direct. */
+  connection?: Connection;
+  /** Kept when the connection is direct, so switching back doesn't need the details again. */
+  portForward?: PortForward;
   env: Environment;
   authMode: AuthMode;
+  /** Ask the bundled Dex for a refresh token, at the cost of the argocd CLI's. */
+  renewInBackground?: boolean;
+  /** The Dex connector to sign in with, for a server that offers several. */
+  connectorId?: string;
   allowWrite: boolean;
   enabled: boolean;
 }
@@ -30,9 +44,13 @@ export interface ArgoInstance {
 export interface InstanceDraft {
   id?: string;
   name: string;
-  baseUrl: string;
+  baseUrl?: string;
+  connection?: Connection;
+  portForward?: PortForward;
   env: Environment;
   authMode: AuthMode;
+  renewInBackground?: boolean;
+  connectorId?: string;
   allowWrite?: boolean;
   enabled?: boolean;
 }
@@ -47,8 +65,9 @@ export class ValidationError extends Error {
   }
 }
 
-const ENVIRONMENTS: readonly Environment[] = ["prod", "preprod", "dev"];
-const AUTH_MODES: readonly AuthMode[] = ["sso", "cli", "token"];
+const ENVIRONMENTS: readonly Environment[] = ["prod", "preprod", "canary", "dev"];
+const CONNECTOR_ID = /^[A-Za-z0-9._-]{1,100}$/;
+const AUTH_MODES: readonly AuthMode[] = ["sso", "token"];
 
 /**
  * Loopback by name or by address, including the IPv6 form the URL parser hands back in
@@ -93,8 +112,31 @@ export function normalizeBaseUrl(raw: string): string {
   return `${url.origin}${path}`;
 }
 
-export function instanceHost(instance: Pick<ArgoInstance, "baseUrl">): string {
-  return new URL(instance.baseUrl).host;
+type Address = Pick<ArgoInstance, "baseUrl" | "connection" | "portForward">;
+
+/** The forward an instance is reached through now, as opposed to one it merely remembers. */
+export function activePortForward(instance: Address): PortForward | undefined {
+  return instance.connection === "port-forward" ? instance.portForward : undefined;
+}
+
+/**
+ * Identifies the server an instance points at. A credential belongs to one of these, and a port
+ * forward's local address can't stand in for it because the port changes.
+ */
+export function serverKey(instance: Address): string {
+  const forward = activePortForward(instance);
+  return forward ? `port-forward:${portForwardKey(forward)}` : instance.baseUrl;
+}
+
+/** How an instance's address reads in a list. */
+export function instanceAddress(instance: Address): string {
+  const forward = activePortForward(instance);
+  return forward ? describePortForward(forward) : instance.baseUrl;
+}
+
+/** What to call the server in a message. Every forward has the same host, so its name says more. */
+export function instanceHost(instance: Address & Pick<ArgoInstance, "name">): string {
+  return activePortForward(instance) ? instance.name : new URL(instance.baseUrl).host;
 }
 
 export function validateInstance(draft: InstanceDraft, existing: ArgoInstance[], newId: () => string): ArgoInstance {
@@ -103,15 +145,23 @@ export function validateInstance(draft: InstanceDraft, existing: ArgoInstance[],
     throw new ValidationError("The name is required.", "name");
   }
 
-  const baseUrl = normalizeBaseUrl(draft.baseUrl);
+  const connection = draft.connection ?? "direct";
+  const forwarded = connection === "port-forward";
+  const portForward = draft.portForward === undefined ? undefined : parsePortForward(draft.portForward);
+  if (forwarded && !portForward) {
+    throw new ValidationError("A port forward needs a valid namespace, service and port.", "service");
+  }
+  // The server address is optional behind a port forward, where nothing uses it.
+  const baseUrl = forwarded && !draft.baseUrl?.trim() ? "" : normalizeBaseUrl(draft.baseUrl ?? "");
   const id = draft.id ?? newId();
+  const key = serverKey({ baseUrl, connection, portForward });
 
   const others = existing.filter((candidate) => candidate.id !== id);
   if (others.some((candidate) => candidate.name.toLowerCase() === name.toLowerCase())) {
     throw new ValidationError("Another instance already uses this name.", "name");
   }
-  if (others.some((candidate) => candidate.baseUrl === baseUrl)) {
-    throw new ValidationError("Another instance already points at this server.", "baseUrl");
+  if (others.some((candidate) => serverKey(candidate) === key)) {
+    throw new ValidationError("Another instance already points at this server.", forwarded ? "service" : "baseUrl");
   }
 
   if (!ENVIRONMENTS.includes(draft.env)) {
@@ -121,15 +171,24 @@ export function validateInstance(draft: InstanceDraft, existing: ArgoInstance[],
     throw new ValidationError("Unknown authentication mode.", "authMode");
   }
 
+  const connectorId = draft.connectorId?.trim();
+  if (connectorId && !CONNECTOR_ID.test(connectorId)) {
+    throw new ValidationError("A connector ID has only letters, numbers, dots, dashes and underscores.", "connectorId");
+  }
+
   return {
     id,
     name,
     baseUrl,
+    connection,
+    ...(portForward ? { portForward } : {}),
     env: draft.env,
     authMode: draft.authMode,
-    // A production instance is never writable from here. Server-side RBAC is the real control;
-    // this keeps an accidental click from ever reaching it.
-    allowWrite: draft.env === "prod" ? false : (draft.allowWrite ?? false),
+    renewInBackground: draft.renewInBackground ?? false,
+    ...(connectorId ? { connectorId } : {}),
+    // Any instance can be writable, production included. What stands between a stray keystroke
+    // and a production sync is the confirmation, and Argo CD's own permissions behind it.
+    allowWrite: draft.allowWrite ?? true,
     enabled: draft.enabled ?? true,
   };
 }
@@ -146,7 +205,7 @@ export function validateInstance(draft: InstanceDraft, existing: ArgoInstance[],
  * So the invalidation happens here, once, at the edit.
  */
 export function credentialsInvalidatedBy(previous: ArgoInstance, next: ArgoInstance): boolean {
-  return previous.baseUrl !== next.baseUrl || previous.authMode !== next.authMode;
+  return serverKey(previous) !== serverKey(next) || previous.authMode !== next.authMode;
 }
 
 export function upsertInstance(instances: ArgoInstance[], instance: ArgoInstance): ArgoInstance[] {
@@ -176,21 +235,30 @@ function coerceInstance(raw: unknown): ArgoInstance | undefined {
   if (typeof env !== "string" || !ENVIRONMENTS.includes(env as Environment)) return undefined;
   if (typeof authMode !== "string" || !AUTH_MODES.includes(authMode as AuthMode)) return undefined;
 
-  let normalized: string;
+  const connection: Connection = value.connection === "port-forward" ? "port-forward" : "direct";
+  const portForward = parsePortForward(value.portForward);
+  if (connection === "port-forward" && !portForward) return undefined;
+
+  let normalized = "";
   try {
     normalized = normalizeBaseUrl(baseUrl);
   } catch {
-    return undefined;
+    if (connection === "direct") return undefined;
   }
 
-  const environment = env as Environment;
   return {
     id,
     name,
     baseUrl: normalized,
-    env: environment,
+    connection,
+    ...(portForward ? { portForward } : {}),
+    env: env as Environment,
     authMode: authMode as AuthMode,
-    allowWrite: environment === "prod" ? false : value.allowWrite === true,
+    renewInBackground: value.renewInBackground === true,
+    ...(typeof value.connectorId === "string" && CONNECTOR_ID.test(value.connectorId)
+      ? { connectorId: value.connectorId }
+      : {}),
+    allowWrite: value.allowWrite === true,
     enabled: value.enabled !== false,
   };
 }

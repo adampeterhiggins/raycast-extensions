@@ -18,7 +18,8 @@ export interface SsoSession {
   issuer: string;
   clientId: string;
   /**
-   * The server this token was minted for.
+   * The server this token was minted for, as `serverKey` names it. Kept under the name it had
+   * when that was always an address.
    *
    * Recorded so a session pointed at another server can be caught **locally**, with a string
    * comparison and no request. The issuer and client can only be compared after reading the

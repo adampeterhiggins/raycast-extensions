@@ -2,18 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   ValidationError,
   credentialsInvalidatedBy,
+  instanceAddress,
   instanceHost,
   normalizeBaseUrl,
   parseInstances,
   removeInstance,
+  serverKey,
   serializeInstances,
   upsertInstance,
   validateInstance,
   type ArgoInstance,
   type InstanceDraft,
 } from "../../../src/lib/config/instances";
+import type { PortForward } from "../../../src/lib/kube/portForward";
 
 const newId = () => "generated-id";
+const FORWARD: PortForward = { namespace: "argocd", service: "argocd-server", port: 80, protocol: "http" };
 
 function instance(overrides: Partial<ArgoInstance> = {}): ArgoInstance {
   return {
@@ -21,7 +25,7 @@ function instance(overrides: Partial<ArgoInstance> = {}): ArgoInstance {
     name: "dev",
     baseUrl: "https://argocd.example.com",
     env: "dev",
-    authMode: "cli",
+    authMode: "sso",
     allowWrite: true,
     enabled: true,
     ...overrides,
@@ -33,7 +37,7 @@ function draft(overrides: Partial<InstanceDraft> = {}): InstanceDraft {
     name: "dev",
     baseUrl: "https://argocd.example.com",
     env: "dev",
-    authMode: "cli",
+    authMode: "sso",
     ...overrides,
   };
 }
@@ -72,11 +76,11 @@ describe("normalizeBaseUrl", () => {
 
 describe("instanceHost", () => {
   it("returns the bare host", () => {
-    expect(instanceHost({ baseUrl: "https://argocd.example.com" })).toBe("argocd.example.com");
+    expect(instanceHost(instance())).toBe("argocd.example.com");
   });
 
   it("keeps a non-default port", () => {
-    expect(instanceHost({ baseUrl: "https://argocd.example.com:8443" })).toBe("argocd.example.com:8443");
+    expect(instanceHost(instance({ baseUrl: "https://argocd.example.com:8443" }))).toBe("argocd.example.com:8443");
   });
 });
 
@@ -105,15 +109,9 @@ describe("validateInstance", () => {
     expect(validateInstance(draft(), [], newId).id).toBe("generated-id");
   });
 
-  it("forces allowWrite to false on a production instance", () => {
-    const result = validateInstance(draft({ env: "prod", allowWrite: true }), [], newId);
-    expect(result.allowWrite).toBe(false);
-  });
-
-  it("honours allowWrite outside production", () => {
-    expect(validateInstance(draft({ env: "dev", allowWrite: true }), [], newId).allowWrite).toBe(true);
-    expect(validateInstance(draft({ env: "preprod", allowWrite: true }), [], newId).allowWrite).toBe(true);
-    expect(validateInstance(draft({ env: "dev" }), [], newId).allowWrite).toBe(false);
+  it("allows writes everywhere unless told otherwise, production included", () => {
+    expect(validateInstance(draft({ env: "prod" }), [], newId).allowWrite).toBe(true);
+    expect(validateInstance(draft({ env: "prod", allowWrite: false }), [], newId).allowWrite).toBe(false);
   });
 
   it("defaults enabled to true", () => {
@@ -183,21 +181,46 @@ describe("parseInstances", () => {
 
   it("repairs missing booleans with safe defaults", () => {
     const raw = JSON.stringify([
-      { id: "x", name: "x", baseUrl: "https://argocd.example.com", env: "prod", authMode: "cli" },
+      { id: "x", name: "x", baseUrl: "https://argocd.example.com", env: "prod", authMode: "sso" },
     ]);
     const result = parseInstances(raw);
     expect(result[0]).toMatchObject({ allowWrite: false, enabled: true });
   });
 
-  it("never trusts allowWrite on a production instance", () => {
+  it("keeps writes allowed on a production instance", () => {
     const raw = JSON.stringify([instance({ id: "p", name: "p", env: "prod", allowWrite: true })]);
-    expect(parseInstances(raw)[0]?.allowWrite).toBe(false);
+    expect(parseInstances(raw)[0]?.allowWrite).toBe(true);
+  });
+
+  it("drops an instance that used the argocd CLI's session, which this fork does not", () => {
+    expect(parseInstances(JSON.stringify([{ ...instance(), authMode: "cli" }]))).toEqual([]);
+  });
+
+  it("drops a forwarded instance whose forward is unusable", () => {
+    const raw = JSON.stringify([{ ...instance(), connection: "port-forward", portForward: { service: "--all" } }]);
+    expect(parseInstances(raw)).toEqual([]);
   });
 });
 
 describe("serializeInstances", () => {
   it("round-trips through parseInstances", () => {
-    const list = [instance({ id: "a", name: "a" }), instance({ id: "b", name: "b", env: "preprod" })];
+    const list = [
+      validateInstance(draft({ id: "a", name: "a" }), [], newId),
+      validateInstance(
+        draft({
+          id: "b",
+          name: "b",
+          env: "canary",
+          baseUrl: undefined,
+          connection: "port-forward",
+          portForward: FORWARD,
+          connectorId: "github",
+          renewInBackground: true,
+        }),
+        [],
+        newId,
+      ),
+    ];
     expect(parseInstances(serializeInstances(list))).toEqual(list);
   });
 });
@@ -248,7 +271,6 @@ describe("an edit can void the stored credential", () => {
 
   it("is voided by a new auth mode, whose provider reads different storage", () => {
     expect(credentialsInvalidatedBy(base, { ...base, authMode: "token" })).toBe(true);
-    expect(credentialsInvalidatedBy(base, { ...base, authMode: "cli" })).toBe(true);
   });
 
   it("survives an edit that cannot affect who issued the token", () => {
@@ -256,5 +278,44 @@ describe("an edit can void the stored credential", () => {
     expect(credentialsInvalidatedBy(base, { ...base, enabled: false })).toBe(false);
     expect(credentialsInvalidatedBy(base, { ...base, allowWrite: true })).toBe(false);
     expect(credentialsInvalidatedBy(base, { ...base, env: "preprod" })).toBe(false);
+  });
+});
+
+describe("an instance behind a port forward", () => {
+  const forwarded = (overrides: Partial<InstanceDraft> = {}) =>
+    draft({ baseUrl: undefined, connection: "port-forward", portForward: FORWARD, ...overrides });
+
+  it("needs no address of its own, and goes by its name", () => {
+    const result = validateInstance(forwarded(), [], newId);
+    expect(result.baseUrl).toBe("");
+    expect(instanceHost(result)).toBe("dev");
+    expect(instanceAddress(result)).toBe("argocd-server.argocd:80 (port forward)");
+  });
+
+  it("needs a usable forward", () => {
+    const bad = [undefined, { ...FORWARD, port: 0 }, { ...FORWARD, service: "-n" }, { ...FORWARD, namespace: "a b" }];
+    for (const portForward of bad) {
+      expect(() => validateInstance(forwarded({ portForward }), [], newId)).toThrowError(/port forward needs/);
+    }
+  });
+
+  it("can share a service name with another as long as the cluster differs", () => {
+    const one = validateInstance(
+      forwarded({ name: "one", portForward: { ...FORWARD, context: "one" } }),
+      [],
+      () => "1",
+    );
+    const two = forwarded({ name: "two", portForward: { ...FORWARD, context: "two" } });
+    expect(validateInstance(two, [one], () => "2").id).toBe("2");
+    const same = forwarded({ name: "two", portForward: { ...FORWARD, context: "one" } });
+    expect(() => validateInstance(same, [one], () => "2")).toThrowError(/already points at this server/);
+  });
+
+  it("loses its credential when it moves to another cluster or to a direct address", () => {
+    const base = validateInstance(forwarded(), [], newId);
+    expect(credentialsInvalidatedBy(base, { ...base, portForward: { ...FORWARD, context: "two" } })).toBe(true);
+    const direct = { ...base, connection: "direct" as const, baseUrl: "https://argocd.example.com" };
+    expect(credentialsInvalidatedBy(base, direct)).toBe(true);
+    expect(serverKey(direct)).toBe("https://argocd.example.com");
   });
 });

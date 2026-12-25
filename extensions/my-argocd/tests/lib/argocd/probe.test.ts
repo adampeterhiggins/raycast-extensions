@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PROBE_TTL_MS,
   UNKNOWN_REACHABILITY,
+  answersAsArgo,
   isProbeStale,
   probeInstance,
   type ProbeDeps,
@@ -13,7 +14,7 @@ const INSTANCE: ArgoInstance = {
   name: "dev",
   baseUrl: "https://argocd.example.com",
   env: "dev",
-  authMode: "cli",
+  authMode: "sso",
   allowWrite: false,
   enabled: true,
 };
@@ -125,6 +126,41 @@ describe("probeInstance", () => {
       deps(() => Response.json({}), calls),
     );
     expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+describe("an instance behind a port forward", () => {
+  it("is probed where the forward leads", async () => {
+    const calls: Recorded[] = [];
+    await probeInstance(INSTANCE, {
+      ...deps(() => Response.json({ Version: "v3.5.1" }), calls),
+      getBaseUrl: async () => "http://127.0.0.1:50001",
+    });
+    expect(calls[0]?.url).toBe("http://127.0.0.1:50001/api/version");
+  });
+
+  it("reports why the forward could not start, and sends nothing", async () => {
+    const calls: Recorded[] = [];
+    const result = await probeInstance(INSTANCE, {
+      ...deps(() => Response.json({}), calls),
+      getBaseUrl: async () => {
+        throw new Error("Could not find kubectl.");
+      },
+    });
+    expect(result).toMatchObject({ state: "unreachable", reason: "Could not find kubectl." });
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("answersAsArgo", () => {
+  const answers = (response: () => Response | Promise<Response>) =>
+    answersAsArgo("https://argocd.example.com", deps(response));
+
+  it("accepts Argo CD and nothing else that happens to answer", async () => {
+    await expect(answers(() => Response.json({ Version: "v3.5.1" }))).resolves.toBe(true);
+    await expect(answers(() => new Response("<html>Parked domain</html>"))).resolves.toBe(false);
+    await expect(answers(() => Response.json({ Version: "v3.5.1" }, { status: 403 }))).resolves.toBe(false);
+    await expect(answers(() => Promise.reject(new TypeError("fetch failed")))).resolves.toBe(false);
   });
 });
 

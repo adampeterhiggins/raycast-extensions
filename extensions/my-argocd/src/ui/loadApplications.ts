@@ -21,7 +21,7 @@
 import { UnreachableError } from "../lib/argocd/errors";
 import { UNKNOWN_REACHABILITY, isProbeStale, type Reachability } from "../lib/argocd/probe";
 import type { AppSummary } from "../lib/argocd/types";
-import type { ArgoInstance } from "../lib/config/instances";
+import { activePortForward, type ArgoInstance } from "../lib/config/instances";
 import { makeCache, makeClient, probe } from "./deps";
 import { readPreferences } from "./preferences";
 import { loadReachability, saveReachability } from "./storage";
@@ -114,7 +114,11 @@ export async function loadApplications(
       state.reachability = reachability;
 
       if (reachability.state === "unreachable") {
-        state.error = new UnreachableError(state.instance.name, reachability.reason);
+        state.error = new UnreachableError(
+          state.instance.name,
+          reachability.reason,
+          activePortForward(state.instance) !== undefined,
+        );
         options.onSettled?.(state);
         return;
       }

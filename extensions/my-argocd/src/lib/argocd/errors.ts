@@ -48,7 +48,7 @@ export class NetworkError extends Error {
 /**
  * Raised before any request is built when the instance is not marked writable. It is a bug if
  * a user ever sees this: the UI hides write actions on those instances. The check exists
- * anyway, because a UI regression must not be able to produce a write against production.
+ * anyway, because a UI regression must not be able to produce a write against one of them.
  */
 export class ReadOnlyInstanceError extends Error {
   constructor(readonly instanceName: string) {
@@ -61,9 +61,13 @@ export class ReadOnlyInstanceError extends Error {
 export class UnreachableError extends Error {
   constructor(
     readonly instanceName: string,
-    reason?: string,
+    readonly reason?: string,
+    viaPortForward = false,
   ) {
-    super(`${instanceName} is unreachable${reason ? `: ${reason}` : ""}. Check your VPN connection.`);
+    const detail = reason?.replace(/\.$/, "");
+    super(
+      `${instanceName} is unreachable${detail ? `: ${detail}` : ""}.${viaPortForward ? "" : " Check your VPN connection."}`,
+    );
     this.name = "UnreachableError";
   }
 }

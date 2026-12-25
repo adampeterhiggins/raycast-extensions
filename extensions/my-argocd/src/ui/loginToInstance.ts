@@ -1,20 +1,10 @@
 /**
- * The one place that decides which login an instance needs.
- *
- * The three modes need three different things, and offering the wrong one does not merely
- * fail: it succeeds at something useless. `argocd login --sso` writes the CLI's config, which
- * the `sso` provider never reads, so the refresh that follows fails again with no way out of
- * the view. A `token` instance has no interactive login at all.
- *
- * This existed inline in the search command, correctly, with a comment saying an earlier
- * version had offered the wrong flow. Then the ApplicationSet view grew its own copy that
- * called `ssoLogin` for every non-token instance, so the bug came back in a second place.
- * Duplicated branching on `authMode` is what allows that, hence one function.
+ * The one place that signs in to an instance, so every view reports it the same way.
  */
 
 import { Toast, showToast } from "@raycast/api";
 import { instanceHost, type ArgoInstance } from "../lib/config/instances";
-import { ssoLogin, writeSsoSession } from "./deps";
+import { writeSsoSession } from "./deps";
 import { loginWithSso } from "./oidcLogin";
 
 /**
@@ -66,12 +56,7 @@ async function runLogin(instance: ArgoInstance): Promise<boolean> {
   });
 
   try {
-    if (instance.authMode === "sso") {
-      const { session } = await loginWithSso(instance);
-      await writeSsoSession(instance.id, session);
-    } else {
-      await ssoLogin(host);
-    }
+    await writeSsoSession(instance.id, await loginWithSso(instance));
     toast.style = Toast.Style.Success;
     toast.title = `Signed in to ${host}`;
     toast.message = undefined;

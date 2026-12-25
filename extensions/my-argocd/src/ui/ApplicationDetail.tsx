@@ -22,6 +22,7 @@ import type { ArgoInstance } from "../lib/config/instances";
 import { appKey } from "../lib/search/score";
 import { DEFAULT_SYNC_FORM, buildSyncRequest } from "../lib/argocd/sync";
 import { makeClient } from "./deps";
+import { CopyArgoUrlAction, OpenInArgoAction } from "./openInArgo";
 import { pushRecentKey } from "./storage";
 import { environmentColor, healthIcon, phaseIcon, severityColor, syncIcon } from "./statusVisuals";
 import { SyncForm } from "./SyncForm";
@@ -159,7 +160,7 @@ function markdown(
 export function ApplicationDetail({ app, instance, onRefresh }: Props) {
   const { push } = useNavigation();
   const client = makeClient(instance);
-  const url = client.appUrl(app.name, app.namespace);
+  const path = client.appPath(app.name, app.namespace);
 
   useEffect(() => {
     void pushRecentKey(appKey(app));
@@ -218,7 +219,7 @@ export function ApplicationDetail({ app, instance, onRefresh }: Props) {
   async function quickSync() {
     const confirmed = await confirmAlert({
       title: `Sync ${app.name}?`,
-      message: `On ${instance.name} (${instance.env}), with the application's default sync options.`,
+      message: `${instance.env === "prod" ? "This is a production instance. " : ""}On ${instance.name} (${instance.env}), with the application's default sync options.`,
       icon: Icon.ArrowClockwise,
       primaryAction: { title: "Sync", style: Alert.ActionStyle.Destructive },
     });
@@ -342,7 +343,7 @@ export function ApplicationDetail({ app, instance, onRefresh }: Props) {
                 onAction={() => void openManageInstances()}
               />
             ) : null}
-            <Action.OpenInBrowser title="Open in ArgoCD" url={url} />
+            <OpenInArgoAction instance={instance} path={path} />
             {detail && detail.resourceCounts.total > 0 ? (
               <Action
                 title="Show Resources"
@@ -424,7 +425,7 @@ export function ApplicationDetail({ app, instance, onRefresh }: Props) {
               />
             ) : null}
             <Action.CopyToClipboard title="Copy Application Name" content={app.name} />
-            <Action.CopyToClipboard title="Copy ArgoCD URL" content={url} shortcut={Keyboard.Shortcut.Common.Copy} />
+            <CopyArgoUrlAction instance={instance} path={path} />
             {current.repoUrl ? <Action.OpenInBrowser title="Open Source Repository" url={current.repoUrl} /> : null}
           </ActionPanel.Section>
         </ActionPanel>

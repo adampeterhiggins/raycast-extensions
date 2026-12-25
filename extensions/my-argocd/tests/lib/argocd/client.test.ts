@@ -19,7 +19,7 @@ function instance(overrides: Partial<ArgoInstance> = {}): ArgoInstance {
     name: "dev",
     baseUrl: "https://argocd.example.com",
     env: "dev",
-    authMode: "cli",
+    authMode: "sso",
     allowWrite: false,
     enabled: true,
     ...overrides,
@@ -259,16 +259,60 @@ describe("sync", () => {
   });
 });
 
-describe("deep links", () => {
-  it("builds the web UI URL of an application", () => {
-    expect(new ArgoClient(instance(), deps(vi.fn() as unknown as typeof fetch)).appUrl("app-one", "argocd")).toBe(
-      "https://argocd.example.com/applications/argocd/app-one",
-    );
+describe("web UI paths", () => {
+  const client = new ArgoClient(instance(), deps(vi.fn() as unknown as typeof fetch));
+
+  it("builds the path of an application", () => {
+    expect(client.appPath("app-one", "argocd")).toBe("/applications/argocd/app-one");
   });
 
-  it("builds the web UI URL of an ApplicationSet", () => {
-    expect(
-      new ArgoClient(instance(), deps(vi.fn() as unknown as typeof fetch)).appSetUrl("team-a-set", "team-a-apps"),
-    ).toBe("https://argocd.example.com/applicationsets/team-a-apps/team-a-set");
+  it("builds the path of an ApplicationSet", () => {
+    expect(client.appSetPath("team-a-set", "team-a-apps")).toBe("/applicationsets/team-a-apps/team-a-set");
+  });
+});
+
+describe("behind a port forward", () => {
+  const forwarded = instance({
+    baseUrl: "",
+    connection: "port-forward",
+    portForward: { namespace: "argocd", service: "argocd-server", port: 80, protocol: "http" },
+  });
+
+  it("asks where the server is for each request, since the port can change", async () => {
+    const { calls, fetchStub } = recorder(() => json(APP_LIST));
+    const getBaseUrl = vi
+      .fn()
+      .mockResolvedValueOnce("http://127.0.0.1:50001")
+      .mockResolvedValueOnce("http://127.0.0.1:50002");
+    const client = new ArgoClient(forwarded, deps(fetchStub, { getBaseUrl }));
+    await client.listApplications();
+    await client.listApplications();
+    expect(calls.map(({ url }) => url.origin)).toEqual(["http://127.0.0.1:50001", "http://127.0.0.1:50002"]);
+  });
+
+  it("does not blame the VPN when the forward drops", async () => {
+    const failing = vi.fn().mockRejectedValue(new TypeError("fetch failed")) as unknown as typeof fetch;
+    const client = new ArgoClient(
+      forwarded,
+      deps(failing, { getBaseUrl: vi.fn().mockResolvedValue("http://127.0.0.1:50001") }),
+    );
+    const rejection = client.listApplications();
+    await expect(rejection).rejects.toThrowError(/port forward/);
+    await expect(rejection).rejects.not.toThrowError(/VPN/);
+  });
+});
+
+describe("production", () => {
+  it("can be synced when writes are allowed", async () => {
+    const { calls, fetchStub } = recorder(() => json({}));
+    await new ArgoClient(instance({ env: "prod", allowWrite: true }), deps(fetchStub)).sync("app-one", "argocd", {});
+    expect(calls[0]?.init.method).toBe("POST");
+  });
+
+  it("sends nothing when they are not", async () => {
+    const { calls, fetchStub } = recorder(() => json({}));
+    const client = new ArgoClient(instance({ env: "prod", allowWrite: false }), deps(fetchStub));
+    await expect(client.sync("app-one", "argocd", {})).rejects.toThrowError(ReadOnlyInstanceError);
+    expect(calls).toHaveLength(0);
   });
 });

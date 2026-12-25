@@ -13,6 +13,7 @@ import { orderResources, resourceKey, resourceNeedsAttention } from "../lib/argo
 import type { ResourceCounts, ResourceStatus } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
 import { makeClient } from "./deps";
+import { OpenInArgoAction } from "./openInArgo";
 import { ResourceDiffView } from "./ResourceDiffView";
 import { healthIcon, syncIcon } from "./statusVisuals";
 
@@ -78,7 +79,7 @@ export function ResourcesList({ appName, appNamespace, instance, resources, coun
               )
             }
           />
-          <Action.OpenInBrowser title="Open in ArgoCD" url={client.resourceUrl(appName, appNamespace, resource)} />
+          <OpenInArgoAction instance={instance} path={client.resourcePath(appName, appNamespace, resource)} />
         </ActionPanel.Section>
         <ActionPanel.Section>
           <Action.CopyToClipboard title="Copy Resource Name" content={resource.name} />

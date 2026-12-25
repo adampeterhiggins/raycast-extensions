@@ -12,6 +12,7 @@ import { useCachedPromise } from "@raycast/utils";
 import type { ResourceDiff, ResourceStatus } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
 import { makeClient } from "./deps";
+import { OpenInArgoAction } from "./openInArgo";
 
 interface Props {
   appName: string;
@@ -112,12 +113,12 @@ export function ResourceDiffView({ appName, appNamespace, instance, resource }: 
       markdown={error ? `# Could not load the diff\n\n${error.message}` : render(diffs, isLoading, resource)}
       actions={
         <ActionPanel>
-          <Action.OpenInBrowser
-            title="Open in ArgoCD"
-            url={
+          <OpenInArgoAction
+            instance={instance}
+            path={
               resource
-                ? makeClient(instance).resourceUrl(appName, appNamespace, resource)
-                : makeClient(instance).appUrl(appName, appNamespace)
+                ? makeClient(instance).resourcePath(appName, appNamespace, resource)
+                : makeClient(instance).appPath(appName, appNamespace)
             }
           />
           <Action title="Reload" icon={Icon.ArrowClockwise} onAction={() => void revalidate()} />

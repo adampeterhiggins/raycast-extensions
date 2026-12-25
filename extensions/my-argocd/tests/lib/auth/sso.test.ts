@@ -3,7 +3,7 @@ import { createSsoTokenReader, type SsoDeps } from "../../../src/lib/auth/sso";
 import { AuthError } from "../../../src/lib/auth/provider";
 import { OidcError } from "../../../src/lib/auth/oidc";
 import { RENEW_AHEAD_MS, type SsoSession } from "../../../src/lib/auth/session";
-import type { ArgoInstance } from "../../../src/lib/config/instances";
+import { serverKey, type ArgoInstance } from "../../../src/lib/config/instances";
 import type { OidcSettings } from "../../../src/lib/argocd/settings";
 
 const NOW = 1_757_280_000_000;
@@ -125,7 +125,7 @@ describe("renewal is silent", () => {
     });
     await createSsoTokenReader(d)(INSTANCE);
     expect(d.readSettings).toHaveBeenCalledWith(INSTANCE);
-    expect(d.discover).toHaveBeenCalledWith("https://idp.example.com");
+    expect(d.discover).toHaveBeenCalledWith(INSTANCE, expect.objectContaining({ issuer: SETTINGS.issuer }));
   });
 });
 
@@ -144,7 +144,7 @@ describe("when a login really is needed", () => {
       readSession: vi.fn().mockResolvedValue(session({ refreshToken: undefined, expiresAt: NOW - 1 })),
     });
     const rejection = createSsoTokenReader(d)(INSTANCE);
-    await expect(rejection).rejects.toThrowError(/no refresh token/);
+    await expect(rejection).rejects.toThrowError(/session has expired/);
     await expect(rejection).rejects.toMatchObject({ expired: true });
   });
 
@@ -223,5 +223,23 @@ describe("a session minted for another server is void with no request", () => {
     const d = deps({ readSession: vi.fn().mockResolvedValue(session({ expiresAt: NOW - 1 })) });
     await createSsoTokenReader(d)(INSTANCE);
     expect(d.writeSession).toHaveBeenCalledWith("i1", expect.objectContaining({ baseUrl: INSTANCE.baseUrl }));
+  });
+});
+
+describe("a session from behind a port forward", () => {
+  const forwarded: ArgoInstance = {
+    ...INSTANCE,
+    baseUrl: "",
+    connection: "port-forward",
+    portForward: { context: "one", namespace: "argocd", service: "argocd-server", port: 80, protocol: "http" },
+  };
+
+  it("belongs to the cluster, so another cluster's identical service does not get it", async () => {
+    const d = deps({ readSession: vi.fn().mockResolvedValue(session({ baseUrl: serverKey(forwarded) })) });
+    const read = createSsoTokenReader(d);
+    await expect(read(forwarded)).resolves.toBe("live-id-token");
+
+    const elsewhere = { ...forwarded, portForward: { ...forwarded.portForward!, context: "two" } };
+    await expect(read(elsewhere)).rejects.toThrowError(/different server/);
   });
 });

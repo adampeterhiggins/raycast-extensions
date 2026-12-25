@@ -51,6 +51,7 @@ describe("projectOidcSettings", () => {
       scopes: ["openid", "profile", "email", "groups", "offline_access"],
       pkceEnabled: true,
       providerName: "GitHub",
+      dexUrl: "https://argocd.example.com",
     });
   });
 

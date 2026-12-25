@@ -11,7 +11,7 @@
  * a store or a clock.
  */
 
-import type { ArgoInstance } from "../config/instances";
+import { instanceHost, serverKey, type ArgoInstance } from "../config/instances";
 import type { OidcSettings } from "../argocd/settings";
 import { AuthError } from "./provider";
 import { OidcError, type OidcEndpoints, type TokenSet } from "./oidc";
@@ -24,7 +24,7 @@ export interface SsoDeps {
   clearSession: (instanceId: string) => Promise<void>;
   /** The instance's own OIDC configuration, so nothing is hardcoded here. */
   readSettings: (instance: ArgoInstance) => Promise<OidcSettings>;
-  discover: (issuer: string) => Promise<OidcEndpoints>;
+  discover: (instance: ArgoInstance, settings: OidcSettings) => Promise<OidcEndpoints>;
   refresh: (endpoints: OidcEndpoints, clientId: string, refreshToken: string, scopes: string[]) => Promise<TokenSet>;
   now: () => number;
 }
@@ -42,7 +42,8 @@ function loginRequired(instance: ArgoInstance, host: string, why: string, expire
  */
 export function createSsoTokenReader(deps: SsoDeps): (instance: ArgoInstance) => Promise<string> {
   return async (instance) => {
-    const host = new URL(instance.baseUrl).host;
+    const host = instanceHost(instance);
+    const server = serverKey(instance);
     const stored = await deps.readSession(instance.id);
     if (!stored) {
       return Promise.reject(loginRequired(instance, host, "There is no single sign-on session yet."));
@@ -53,7 +54,7 @@ export function createSsoTokenReader(deps: SsoDeps): (instance: ArgoInstance) =>
     // only be compared after reading the instance's settings, so that check stays below on the
     // renewal path. Without this, a live token survived an edit until it expired, and the
     // cleanup that was supposed to prevent that had no way to be retried if it failed.
-    if (!matchesServer(stored, instance.baseUrl)) {
+    if (!matchesServer(stored, server)) {
       await deps.clearSession(instance.id);
       throw loginRequired(instance, host, "This instance now points at a different server.");
     }
@@ -63,9 +64,8 @@ export function createSsoTokenReader(deps: SsoDeps): (instance: ArgoInstance) =>
     }
 
     if (!stored.refreshToken) {
-      // Nothing to renew from, which is the one case where an expiry has to be someone's
-      // problem. It happens when the provider was not asked for offline_access.
-      throw loginRequired(instance, host, "The single sign-on session has expired and carries no refresh token.", true);
+      // Nothing to renew from, which is the default with the bundled Dex: see signInScopes.
+      throw loginRequired(instance, host, "The single sign-on session has expired.", true);
     }
 
     const settings = await deps.readSettings(instance);
@@ -80,7 +80,7 @@ export function createSsoTokenReader(deps: SsoDeps): (instance: ArgoInstance) =>
       );
     }
 
-    const endpoints = await deps.discover(settings.issuer);
+    const endpoints = await deps.discover(instance, settings);
 
     let tokens: TokenSet;
     try {
@@ -95,7 +95,7 @@ export function createSsoTokenReader(deps: SsoDeps): (instance: ArgoInstance) =>
       throw error;
     }
 
-    const renewed = mergeRenewal(stored, tokens, instance.baseUrl);
+    const renewed = mergeRenewal(stored, tokens, server);
     await deps.writeSession(instance.id, renewed);
     return renewed.idToken;
   };

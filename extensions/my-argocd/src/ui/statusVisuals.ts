@@ -51,6 +51,7 @@ const PHASE_ICON: Record<OperationPhase, Icon> = {
 const ENVIRONMENT_COLOR: Record<Environment, Color> = {
   prod: Color.Red,
   preprod: Color.Orange,
+  canary: Color.Yellow,
   dev: Color.Blue,
 };
 
@@ -88,7 +89,7 @@ export function reachabilityIcon(reachability: Reachability): { source: Icon; ti
   }
 }
 
-export function reachabilityText(reachability: Reachability): string {
+export function reachabilityText(reachability: Reachability, viaPortForward = false): string {
   switch (reachability.state) {
     case "reachable": {
       const parts = [
@@ -101,7 +102,7 @@ export function reachabilityText(reachability: Reachability): string {
       return reachability.reason ? `${measured}, ${reachability.reason}` : measured;
     }
     case "unreachable":
-      return `unreachable, check your VPN${reachability.reason ? ` (${reachability.reason})` : ""}`;
+      return `unreachable${viaPortForward ? "" : ", check your VPN"}${reachability.reason ? ` (${reachability.reason})` : ""}`;
     default:
       return "not checked yet";
   }

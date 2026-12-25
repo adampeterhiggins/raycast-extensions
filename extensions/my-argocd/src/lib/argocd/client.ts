@@ -10,13 +10,13 @@
  * element (stream.ts), never materialised. Single-application reads use `response.json()`,
  * being a few tens of kilobytes each.
  *
- * Every request carries its own timeout, and every write is refused unless the instance is
- * explicitly marked writable. That last check duplicates what the UI already does by hiding the
- * action: the duplication is the point, because a UI regression must not be able to produce a
- * write against production.
+ * Every request carries its own timeout, and every write is refused unless the instance is marked
+ * writable. That last check duplicates what the UI already does by hiding the action: the
+ * duplication is the point, because a UI regression must not be able to produce a write against
+ * an instance someone set to read-only.
  */
 
-import type { ArgoInstance } from "../config/instances";
+import { activePortForward, instanceHost, type ArgoInstance } from "../config/instances";
 import { AuthError } from "../auth/provider";
 import { ApiError, ForbiddenError, NetworkError, NotFoundError, ReadOnlyInstanceError, TimeoutError } from "./errors";
 import { projectAppSet, type AppSetSummary } from "./appset";
@@ -29,6 +29,8 @@ export interface ClientDeps {
   fetch: typeof globalThis.fetch;
   getToken: (instance: ArgoInstance) => Promise<string>;
   timeoutMs?: number;
+  /** Where to reach the instance, when that is not its own address. Starts a port forward if it needs one. */
+  getBaseUrl?: (instance: ArgoInstance) => Promise<string>;
 }
 
 export interface ListResult {
@@ -47,12 +49,14 @@ export class ArgoClient {
     private readonly deps: ClientDeps,
   ) {}
 
-  appUrl(name: string, appNamespace: string): string {
-    return `${this.instance.baseUrl}/applications/${encodeURIComponent(appNamespace)}/${encodeURIComponent(name)}`;
+  // Paths rather than addresses: where the web UI is depends on how the instance is reached, and
+  // finding that out can take a request. See openInArgo.
+  appPath(name: string, appNamespace: string): string {
+    return `/applications/${encodeURIComponent(appNamespace)}/${encodeURIComponent(name)}`;
   }
 
-  appSetUrl(name: string, namespace: string): string {
-    return `${this.instance.baseUrl}/applicationsets/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
+  appSetPath(name: string, namespace: string): string {
+    return `/applicationsets/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
   }
 
   async listApplications(signal?: AbortSignal): Promise<ListResult> {
@@ -171,10 +175,10 @@ export class ArgoClient {
   }
 
   /** Deep link that opens the application with one resource selected in the web UI. */
-  resourceUrl(name: string, appNamespace: string, resource: ResourceStatus): string {
+  resourcePath(name: string, appNamespace: string, resource: ResourceStatus): string {
     const node = [resource.group, resource.kind, resource.namespace, resource.name].join("/");
     const params = new URLSearchParams({ node, tab: "diff" });
-    return `${this.appUrl(name, appNamespace)}?${params.toString()}`;
+    return `${this.appPath(name, appNamespace)}?${params.toString()}`;
   }
 
   async sync(name: string, appNamespace: string, body: SyncRequest, signal?: AbortSignal): Promise<void> {
@@ -224,7 +228,8 @@ export class ArgoClient {
     signal?: AbortSignal,
   ): Promise<Response> {
     const token = await this.deps.getToken(this.instance);
-    const url = new URL(`${this.instance.baseUrl}${path}`);
+    const baseUrl = this.deps.getBaseUrl ? await this.deps.getBaseUrl(this.instance) : this.instance.baseUrl;
+    const url = new URL(`${baseUrl}${path}`);
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
     }
@@ -256,7 +261,10 @@ export class ArgoClient {
       if (isAbort(error)) {
         throw new TimeoutError(`${this.instance.name} did not answer in time.`);
       }
-      throw new NetworkError(`Could not reach ${this.instance.name}. Check your VPN connection.`);
+      const hint = activePortForward(this.instance)
+        ? "The port forward may have dropped."
+        : "Check your VPN connection.";
+      throw new NetworkError(`Could not reach ${this.instance.name}. ${hint}`);
     }
 
     if (!response.ok) {
@@ -267,7 +275,7 @@ export class ArgoClient {
 
   private async toError(response: Response): Promise<Error> {
     const detail = await serverMessage(response);
-    const host = hostOf(this.instance.baseUrl);
+    const host = instanceHost(this.instance);
 
     switch (response.status) {
       case 401:
@@ -289,14 +297,6 @@ export class ArgoClient {
           response.status,
         );
     }
-  }
-}
-
-function hostOf(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
   }
 }
 

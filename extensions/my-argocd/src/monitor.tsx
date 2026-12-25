@@ -11,7 +11,7 @@
  * keeps showing the last numbers it had rather than emptying.
  */
 
-import { Color, Icon, MenuBarExtra, getPreferenceValues, open, openCommandPreferences, type Image } from "@raycast/api";
+import { Color, Icon, MenuBarExtra, getPreferenceValues, openCommandPreferences, type Image } from "@raycast/api";
 import { useEffect, useState } from "react";
 import type { AppSummary } from "./lib/argocd/types";
 import type { ArgoInstance } from "./lib/config/instances";
@@ -27,6 +27,7 @@ import {
 import { makeClient } from "./ui/deps";
 import { openManageInstances, openSearchApplications } from "./ui/launch";
 import { loadApplications } from "./ui/loadApplications";
+import { openInArgo } from "./ui/openInArgo";
 import { environmentColor, healthIcon, humanAge, syncIcon } from "./ui/statusVisuals";
 import { loadInstances } from "./ui/storage";
 
@@ -142,8 +143,8 @@ function InstanceSections({ instance, all }: { instance: MonitorInstance; all: A
 
   // Routed on the kind of failure, not on words in the message. Both failures a person can
   // act on lead to Manage Instances, which is a command and so launched, not opened as a URL.
-  const fixableHere = instance.problemKind === "unreachable" || instance.problemKind === "auth" || !configured?.baseUrl;
-  const problemAction = fixableHere ? () => void openManageInstances() : () => void open(configured.baseUrl);
+  const fixableHere = instance.problemKind === "unreachable" || instance.problemKind === "auth" || !configured;
+  const problemAction = fixableHere ? () => void openManageInstances() : () => void openInArgo(configured);
 
   function appItem(app: AppSummary) {
     return (
@@ -154,7 +155,7 @@ function InstanceSections({ instance, all }: { instance: MonitorInstance; all: A
         icon={app.health === "Degraded" || app.health === "Missing" ? healthIcon(app.health) : syncIcon(app.sync)}
         onAction={() => {
           if (configured) {
-            void open(makeClient(configured).appUrl(app.name, app.namespace));
+            void openInArgo(configured, makeClient(configured).appPath(app.name, app.namespace));
           }
         }}
       />

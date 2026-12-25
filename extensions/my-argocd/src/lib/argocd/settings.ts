@@ -22,6 +22,8 @@ export interface OidcSettings {
   scopes: string[];
   pkceEnabled: boolean;
   providerName: string | undefined;
+  /** The server's configured address, when it signs people in through its bundled Dex. */
+  dexUrl?: string;
 }
 
 export interface SettingsDeps {
@@ -61,6 +63,7 @@ function projectDexSettings(raw: Record<string, unknown>): OidcSettings | undefi
     scopes: DEX_SCOPES,
     pkceEnabled: true,
     providerName: connectors.length === 1 ? asString(first?.name) : undefined,
+    dexUrl: url.replace(/\/+$/, ""),
   };
 }
 
@@ -95,7 +98,7 @@ export function projectOidcSettings(raw: unknown): OidcSettings | undefined {
   };
 }
 
-export async function fetchOidcSettings(baseUrl: string, deps: SettingsDeps): Promise<OidcSettings> {
+async function fetchSettings(baseUrl: string, deps: SettingsDeps): Promise<unknown> {
   let response: Response;
   try {
     response = await deps.fetch(`${baseUrl}/api/v1/settings`, {
@@ -113,18 +116,26 @@ export async function fetchOidcSettings(baseUrl: string, deps: SettingsDeps): Pr
     throw new ApiError(`The instance answered ${response.status} on its settings endpoint.`, response.status);
   }
 
-  let body: unknown;
   try {
-    body = await response.json();
+    return await response.json();
   } catch {
     throw new ApiError("The instance's settings endpoint did not return JSON.", response.status);
   }
+}
 
-  const settings = projectOidcSettings(body);
+/** The address the server is configured with, which is where its web UI expects to be opened. */
+export async function fetchServerUrl(baseUrl: string, deps: SettingsDeps): Promise<string | undefined> {
+  const body = await fetchSettings(baseUrl, deps);
+  const url = asString((body as { url?: unknown } | null)?.url)?.replace(/\/+$/, "");
+  return url && URL.canParse(url) ? url : undefined;
+}
+
+export async function fetchOidcSettings(baseUrl: string, deps: SettingsDeps): Promise<OidcSettings> {
+  const settings = projectOidcSettings(await fetchSettings(baseUrl, deps));
   if (!settings) {
     throw new ApiError(
       "This instance reports neither an OIDC nor a Dex configuration, so there is no single sign-on to use. Configure an API token instead.",
-      response.status,
+      200,
     );
   }
   return settings;

@@ -142,6 +142,8 @@ export interface AuthorizeOptions {
   scopes: string[];
   pkce: PkcePair;
   state: string;
+  /** The Dex connector to go straight to, instead of a page that asks which one. */
+  connectorId?: string | undefined;
 }
 
 export function buildAuthorizeUrl(options: AuthorizeOptions): string {
@@ -150,12 +152,14 @@ export function buildAuthorizeUrl(options: AuthorizeOptions): string {
   params.set("client_id", options.clientId);
   params.set("response_type", "code");
   params.set("redirect_uri", options.redirectUri);
-  // offline_access is what makes the provider issue a refresh token, and the refresh token is
-  // the whole reason this flow beats pasting one.
-  params.set("scope", withOfflineAccess(options.scopes).join(" "));
+  // Whether offline_access is among them is the caller's choice: see signInScopes.
+  params.set("scope", options.scopes.join(" "));
   params.set("state", options.state);
   params.set("code_challenge", options.pkce.challenge);
   params.set("code_challenge_method", "S256");
+  if (options.connectorId) {
+    params.set("connector_id", options.connectorId);
+  }
   return url.toString();
 }
 

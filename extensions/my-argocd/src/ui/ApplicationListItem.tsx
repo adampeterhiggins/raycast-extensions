@@ -5,6 +5,7 @@ import { appKey } from "../lib/search/score";
 import { ApplicationDetail } from "./ApplicationDetail";
 import { environmentColor, healthIcon, syncIcon } from "./statusVisuals";
 import { makeClient } from "./deps";
+import { CopyArgoUrlAction, OpenInArgoAction } from "./openInArgo";
 
 interface Props {
   app: AppSummary;
@@ -15,7 +16,7 @@ interface Props {
 
 export function ApplicationListItem({ app, instance, showInstance, onRefresh }: Props) {
   const { push } = useNavigation();
-  const url = makeClient(instance).appUrl(app.name, app.namespace);
+  const path = makeClient(instance).appPath(app.name, app.namespace);
 
   const accessories: List.Item.Accessory[] = [
     { icon: syncIcon(app.sync), tooltip: `Sync: ${app.sync}` },
@@ -43,11 +44,11 @@ export function ApplicationListItem({ app, instance, showInstance, onRefresh }: 
               icon={Icon.Sidebar}
               onAction={() => push(<ApplicationDetail app={app} instance={instance} onRefresh={onRefresh} />)}
             />
-            <Action.OpenInBrowser title="Open in ArgoCD" url={url} />
+            <OpenInArgoAction instance={instance} path={path} />
           </ActionPanel.Section>
           <ActionPanel.Section>
             <Action.CopyToClipboard title="Copy Application Name" content={app.name} />
-            <Action.CopyToClipboard title="Copy ArgoCD URL" content={url} shortcut={Keyboard.Shortcut.Common.Copy} />
+            <CopyArgoUrlAction instance={instance} path={path} />
             {app.repoUrl ? <Action.OpenInBrowser title="Open Source Repository" url={app.repoUrl} /> : null}
           </ActionPanel.Section>
           <ActionPanel.Section>

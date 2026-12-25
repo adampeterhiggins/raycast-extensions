@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { deriveAppSets, mergeAppSets, type AppSetSummary } from "../lib/argocd/appset";
 import { UnreachableError } from "../lib/argocd/errors";
 import { UNKNOWN_REACHABILITY, isProbeStale, type Reachability } from "../lib/argocd/probe";
-import type { ArgoInstance } from "../lib/config/instances";
+import { activePortForward, type ArgoInstance } from "../lib/config/instances";
 import { makeCache, makeClient, probe } from "./deps";
 import { loadReachability, saveReachability } from "./storage";
 
@@ -110,7 +110,11 @@ export function useAppSets(instances: ArgoInstance[]): UseAppSetsResult {
           if (reachability.state === "unreachable") {
             patchInstance(instance.id, {
               loading: false,
-              error: new UnreachableError(instance.name, reachability.reason),
+              error: new UnreachableError(
+                instance.name,
+                reachability.reason,
+                activePortForward(instance) !== undefined,
+              ),
             });
             return;
           }

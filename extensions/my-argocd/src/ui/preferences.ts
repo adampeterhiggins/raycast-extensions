@@ -14,16 +14,6 @@
 import { getPreferenceValues } from "@raycast/api";
 import { clampPreferences, type NumericPreferences } from "../lib/config/preferences";
 
-/** What the rest of the extension consumes: numbers clamped, the CLI path defaulted. */
-export interface ResolvedPreferences extends NumericPreferences {
-  argocdCliPath: string;
-}
-
-export function readPreferences(): ResolvedPreferences {
-  const raw = getPreferenceValues<ExtensionPreferences>();
-  const cliPath = raw.argocdCliPath?.trim();
-  return {
-    ...clampPreferences(raw),
-    argocdCliPath: cliPath && cliPath.length > 0 ? cliPath : "argocd",
-  };
+export function readPreferences(): NumericPreferences {
+  return clampPreferences(getPreferenceValues<ExtensionPreferences>());
 }

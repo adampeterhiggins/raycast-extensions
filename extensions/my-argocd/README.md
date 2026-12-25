@@ -1,10 +1,19 @@
-# 🐙 ArgoCD for Raycast
+# 🐙 My Argo CD
 
-Search applications across several ArgoCD instances, then open, inspect or sync the one you
-found. Built for instances holding thousands of applications behind a VPN.
+Search applications across several Argo CD servers, then open, inspect or sync the one you found.
+Each server has its own sign-in, and can be reached directly or through a Kubernetes port forward.
 
-📖 **How it works and why:** [`openwiki/quickstart.md`](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/quickstart.md). This file is
-the usage reference.
+This is a fork of [ArgoCD for Raycast](https://github.com/PixiBixi/raycast-argocd) by
+[PixiBixi](https://github.com/PixiBixi), which is on the
+[Raycast Store](https://www.raycast.com/pixibixi/argocd). What this one changes:
+
+- Servers inside a cluster, reached through a `kubectl port-forward` that the extension runs itself.
+- Sync is available on production servers too, still behind a confirmation.
+- Several servers can be added at once from a link.
+- Signing in does not end the `argocd` CLI's own session, and the mode that borrowed that session is gone.
+
+The links to `openwiki` below are the original's documentation. They explain the design well, but
+don't cover these changes.
 
 ## 🔍 Commands
 
@@ -17,83 +26,122 @@ the usage reference.
 
 ## 🚀 Install
 
-Search **ArgoCD** in the Raycast Store, or install it from
-[raycast.com](https://www.raycast.com/pixibixi/argocd).
-
-To run it from source instead, see [Run it locally](#-run-it-locally).
-
-## 🛠️ Run it locally
-
-Raycast on macOS, Node 22.22.2 or later. The `argocd` CLI only for the CLI session mode.
+Raycast on macOS, and Node 22.22.2 or later. Port forwards also need `kubectl`, and a login for the cluster.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
-The four commands appear at the top of Raycast's root search. Reopen a command to pick up a
-code change.
-
-Keep `npm run dev` running. `ray develop` holds the compiled commands in memory and Raycast
-fetches them from it, so stopping the dev server leaves the commands listed but not runnable:
-opening one then reports **"Missing executable. You might need to build the extension."**
-`npm run build` does not fix that, it compiles and keeps nothing. Start `npm run dev` again.
+The commands stay in Raycast after you stop `npm run dev`. It can be installed alongside the Store's
+extension.
 
 ## ⚙️ Adding an instance
 
 **Manage Instances** → add → fill in:
 
-| Field                  | Notes                                                                    |
-| ---------------------- | ------------------------------------------------------------------------ |
-| Name                   | How it is labelled in results, for example `prod-tooling`.               |
-| Server URL             | Base URL of the ArgoCD web UI. `https` only.                             |
-| Environment            | `prod`, `preprod` or `dev`. Drives the badge colour and the write guard. |
-| Authentication         | See below.                                                               |
-| Allow write operations | Off by default. Forced off on `prod`, where it cannot be turned on.      |
-| Include in searches    | Off keeps it configured without querying it.                             |
+| Field               | Notes                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| Name                | How it is labelled in results, for example `prod-tooling`.                            |
+| Connection          | Direct, or a Kubernetes port forward. See below.                                      |
+| Server URL          | For a direct connection. The base URL of the Argo CD web UI, `https` only.            |
+| Environment         | `prod`, `preprod`, `canary` or `dev`. Sets the badge colour and the sync warning.     |
+| Authentication      | See below.                                                                            |
+| Allow sync          | On by default. Off hides the sync actions, and the client then refuses any write too. |
+| Include in searches | Off keeps it configured without querying it.                                          |
 
-Stored in Raycast's local storage. Nothing leaves the Mac, and no hostname is committed here.
+Stored in Raycast's local storage. No hostname is committed here.
+
+## 🔌 Kubernetes port forward
+
+For an Argo CD that is only reachable inside its cluster, set **Connection** to "Kubernetes Port
+Forward" and enter its service, namespace and port. The usual ones, `argocd-server` in `argocd` on
+port 80 over HTTP, are filled in. HTTP is right when Argo CD runs with `server.insecure`. HTTPS only
+works with a certificate this Mac trusts for `127.0.0.1`.
+
+The extension runs `kubectl port-forward` when it needs the server, on a free local port, listening
+on this Mac only. It reuses that forward until it has gone unused for 30 minutes, and replaces it if
+it stops working. **Disconnect Port Forward** in Manage Instances stops it straight away.
+
+- With **Monitor** on, the servers are checked every 10 minutes, so their forwards stay open.
+- Opening a web page through a forward keeps it open for 8 hours, because the extension can't see
+  whether the page is still in use.
+- Name the context if a kubeconfig holds several clusters. Otherwise the instance follows whatever
+  its current context is.
+
+### Add several at once
+
+Open a link of this form to add or update instances, matched by name. Raycast shows what it will do
+and asks first. The link can't carry a credential.
+
+```
+raycast://extensions/pixibixi/my-argocd/manage-instances?launchContext=<URL-encoded JSON>
+```
+
+```json
+{
+  "importInstances": [
+    {
+      "name": "Dev",
+      "env": "dev",
+      "portForward": {
+        "kubeconfig": "~/.kube/dev",
+        "context": "dev",
+        "namespace": "argocd",
+        "service": "argocd-server",
+        "port": 80,
+        "protocol": "http"
+      }
+    }
+  ]
+}
+```
 
 ## 🔐 Authentication
 
-Three modes, and they are not equivalent. Two keep your own identity and your own RBAC; the
-third does not.
+| Mode              | Identity                           | Setup                                 |
+| ----------------- | ---------------------------------- | ------------------------------------- |
+| 🥇 Single sign-on | **Yours**                          | A browser login, from the extension   |
+| ⚠️ API token      | The token's account, **not yours** | **Set API Token** in Manage Instances |
 
-| Mode                  | Identity                           | Renews itself     | Setup                                                     |
-| --------------------- | ---------------------------------- | ----------------- | --------------------------------------------------------- |
-| 🥇 Single sign-on     | **Yours**                          | **Yes**, silently | One browser login, from the extension                     |
-| 🥇 argocd CLI session | **Yours**, via the CLI's session   | **Yes**, silently | `argocd login <host> --sso --grpc-web`, once per instance |
-| ⚠️ API token          | The token's account, **not yours** | No                | **Set API token**                                         |
+### Single sign-on with the bundled Dex
 
-The first two are equally good and both need the loopback redirect URI registered on the OIDC
-client. Pick the CLI session to keep one credential store that the `argocd` CLI, this extension
-and any other ArgoCD tool all read; pick single sign-on to configure nothing outside Raycast.
+Nothing to set up: Argo CD already registers the client that this uses. A sign-in lasts as long as
+Argo CD's token, 24 hours by default. After that, opening Search Applications starts the next one.
 
-The CLI session mode reads the refresh token `argocd login --sso` stores alongside the bearer,
-so it renews itself too. A bearer with no readable expiry, such as an API token written into the
-config by hand, is left alone and never renewed.
+**Renew in the background** avoids the daily sign-in, at a cost. Dex keeps one renewable session per
+person and shares it with the `argocd` CLI, so signing in here ends the CLI's session, and signing in
+with the CLI ends this one.
 
-Read [`openwiki/domain/authentication.md`](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/authentication.md) before choosing
-the third.
+**Dex Connector** goes straight to one sign-in method, `github` for example, when a server offers
+several.
 
-### Single sign-on setup
+### Signing in through a port forward
 
-It needs a **public** OIDC client, because ArgoCD's web client is confidential and a token
-exchange on it without a secret is refused. Once, with whoever administers your identity
-provider:
+Your identity provider always sends the browser back to the `url` in the server's `argocd-cm`,
+however you reached the server. The extension reads that address and does one of three things:
+
+| The server's `url`                               | What happens                                                                                                                                                                        |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A public address that answers                    | The browser signs in there. Everything else goes through the forward.                                                                                                               |
+| An address on this Mac, `http://localhost:18080` | The forward uses that port, so the sign-in comes back through it. The provider must allow `http://localhost:18080/api/dex/callback`.                                                |
+| An address that doesn't answer                   | The sign-in ends on a page that can't load. The extension opens its own page first, which asks you to paste that page's address, and finishes the sign-in through the port forward. |
+
+The second is the one to choose for a server that is not public. With several, give each its own port
+and alternate `localhost` and `127.0.0.1`, because the web UI's cookie is shared between ports.
+
+### Single sign-on with another provider
+
+It needs a **public** OIDC client, because Argo CD's web client is confidential and a token exchange
+on it without a secret is refused. Once, with whoever administers your identity provider:
 
 1. Create a public OIDC client: no secret, PKCE required, token endpoint auth method `none`,
    grants `authorization_code` and `refresh_token`, redirect URI
-   `http://localhost:8085/auth/callback`, assigned to the same group as the ArgoCD app.
+   `http://localhost:8085/auth/callback`, assigned to the same group as the Argo CD app.
 2. Set `oidc.cliClientID: <the new client id>` in `argocd-cm`, on each instance.
 
-That URI is the one the official ArgoCD CLI uses on its default port, so registering it also
-makes `argocd login --sso` work for everyone. Full reasoning:
-[`openwiki/domain/authentication.md`](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/authentication.md#what-it-needs-once).
-
-Then use **Log in with single sign-on**. The browser opens once, and that is the last time you
-are asked. If the client is not public, the extension says so and names `oidc.cliClientID` as
-the fix.
+That URI is the one the official CLI uses on its default port, so registering it also makes
+`argocd login --sso` work for everyone. These sessions renew themselves.
 
 ### ⚠️ API token, only where single sign-on cannot run
 
@@ -122,13 +170,12 @@ back before success is reported. **Clear API token** removes it.
 
 ## 🎛️ Preferences
 
-| Preference                 | Default  | Range       |
-| -------------------------- | -------- | ----------- |
-| Cache TTL                  | `60`     | 5 to 3600 s |
-| Request Timeout            | `15`     | 3 to 120 s  |
-| Reachability Probe Timeout | `4`      | 1 to 30 s   |
-| Max Results                | `60`     | 10 to 200   |
-| argocd CLI Path            | `argocd` |             |
+| Preference                 | Default | Range       |
+| -------------------------- | ------- | ----------- |
+| Cache TTL                  | `60`    | 5 to 3600 s |
+| Request Timeout            | `15`    | 3 to 120 s  |
+| Reachability Probe Timeout | `4`     | 1 to 30 s   |
+| Max Results                | `60`    | 10 to 200   |
 
 A value that does not parse falls back to the default; out of range is clamped.
 
@@ -173,9 +220,8 @@ naming the application, the instance and its environment.
 | Skip schema validation | `syncOptions += Validate=false`                   |
 | Retry, retry limit     | `retryStrategy`, backoff 5s doubling capped at 3m |
 
-🔒 On a `prod` instance these actions do not exist, and the client refuses a write independently
-of the UI. See
-[`openwiki/architecture/commands.md`](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/commands.md#the-write-guards).
+🔒 Where **Allow sync** is off these actions do not exist, and the client refuses a write
+independently of the UI. Argo CD's own permissions apply either way.
 
 ## 📊 Menu bar
 
@@ -205,39 +251,36 @@ second and lists still render from cache. `⌘T` re-probes; the result is cached
 
 ## 🩺 Troubleshooting
 
-| Symptom                                  | Fix                                                                                                                                                                                                             |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "There is no single sign-on session yet" | **Log in with single sign-on**. If it fails naming `oidc.cliClientID`, the provider client is not public yet.                                                                                                   |
-| "No argocd CLI session for \<host\>"     | `argocd login <host> --sso --grpc-web`. A config listing only `kubernetes` or `localhost:8080` has no session for the host. `gcloud` and `kubectl` are unrelated: they authenticate to the cluster, not ArgoCD. |
-| "No API token stored"                    | **Set API token**. An empty or missing value counts as no token, and a store is verified by reading it back.                                                                                                    |
-| 🔴 "unreachable, check your VPN"         | Connect the VPN, then `⌘T` in Manage Instances or `⌘⇧R` in the search command.                                                                                                                                  |
-| 🟠 amber dot with a status               | The instance answered something other than 2xx on `/api/version`. Usually the URL points at something that is not an ArgoCD.                                                                                    |
-| "cached 12 min ago, refresh failed"      | The cached list is shown on purpose. The reason is in the section subtitle; `⌘R` retries that instance alone.                                                                                                   |
-| Search ApplicationSets is empty          | Open Search Applications once so the reconstruction has a cache. [Why](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/argocd-api.md#applicationsets-are-filtered-silently).               |
-| The sync action is missing               | Write operations are off, or it is a `prod` instance where they cannot be turned on.                                                                                                                            |
-| Results are truncated                    | The list renders at most `Max Results` rows. Narrow the search.                                                                                                                                                 |
+| Symptom                                                | Fix                                                                                                                                                                                               |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "There is no single sign-on session yet"               | **Log in with Single Sign-On**. If it fails naming `oidc.cliClientID`, the provider client is not public yet.                                                                                     |
+| "No API token stored"                                  | **Set API token**. An empty or missing value counts as no token, and a store is verified by reading it back.                                                                                      |
+| 🔴 "unreachable, check your VPN"                       | Connect the VPN, then `⌘T` in Manage Instances or `⌘⇧R` in the search command.                                                                                                                    |
+| 🟠 amber dot with a status                             | The instance answered something other than 2xx on `/api/version`. Usually the URL points at something that is not an ArgoCD.                                                                      |
+| "cached 12 min ago, refresh failed"                    | The cached list is shown on purpose. The reason is in the section subtitle; `⌘R` retries that instance alone.                                                                                     |
+| Search ApplicationSets is empty                        | Open Search Applications once so the reconstruction has a cache. [Why](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/argocd-api.md#applicationsets-are-filtered-silently). |
+| The sync action is missing                             | **Allow sync** is off for that instance.                                                                                                                                                          |
+| "Your Google Cloud login has expired"                  | `gcloud auth login` in a terminal. The port forward can't reach the cluster without it.                                                                                                           |
+| "Port 18080 on this Mac is in use"                     | Something else holds the port that the server's own address names, often a port forward you started by hand. Stop it.                                                                             |
+| Port forward up, but Argo CD "didn't answer over HTTP" | The server speaks HTTPS inside the cluster, or the service is not Argo CD.                                                                                                                        |
+| Results are truncated                                  | The list renders at most `Max Results` rows. Narrow the search.                                                                                                                                   |
 
 ## 🧰 Development
 
 ```sh
-npm test && npm run typecheck && npm run lint && npm run build && ./scripts/check-no-secrets.sh
+npm test && npm run typecheck && npm run lint && npm run build
 ```
 
-All five are required before a commit. What each catches, the optional real-instance test, and
-the repository conventions: [`openwiki/development.md`](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/development.md).
+`npm run build` writes into Raycast's own extensions folder. To check a build without that, use
+`npx ray build -o <folder>`.
 
-## 📚 Documentation
+## 📚 The original's documentation
 
-|                                                                                                                          |                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| 🧭 [Quickstart](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/quickstart.md)                             | What this is, the four constraints that shaped it, where to go next |
-| 🏗️ [Layering](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/layering.md)                    | The `lib`/`ui` boundary and why 485 tests need no Raycast runtime   |
-| ⚡ [Read path](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/read-path.md)                  | The 100 MB heap limit, streaming, the cache, capped rendering       |
-| 🧩 [Commands](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/commands.md)                    | The four commands, their views, the three write guards              |
-| ⚠️ [What the ArgoCD API does not do](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/argocd-api.md) | Four things it appears to do and does not. Read this first.         |
-| 🔐 [Authentication](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/authentication.md)              | The three modes, the provider findings, where credentials live      |
-| 🧰 [Development](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/development.md)                           | The gate, the leak gate, the CI, the conventions                    |
+- [Quickstart](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/quickstart.md)
+- [Layering](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/layering.md)
+- [Read path](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/architecture/read-path.md)
+- [What the Argo CD API does not do](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/argocd-api.md)
 
 ## 📄 Licence
 
-MIT. See [`LICENSE`](LICENSE).
+MIT, the original author's. See [`LICENSE`](LICENSE).

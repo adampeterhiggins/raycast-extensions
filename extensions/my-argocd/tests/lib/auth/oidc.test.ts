@@ -155,11 +155,17 @@ describe("buildAuthorizeUrl", () => {
       client_id: "public-client",
       response_type: "code",
       redirect_uri: "http://127.0.0.1:8085/auth/callback",
-      scope: "openid groups offline_access",
+      scope: "openid groups",
       state: "the-state",
       code_challenge: "the-challenge",
       code_challenge_method: "S256",
     });
+  });
+
+  it("names the connector to sign in with only when there is one", () => {
+    expect(new URL(buildAuthorizeUrl(options)).searchParams.has("connector_id")).toBe(false);
+    const url = new URL(buildAuthorizeUrl({ ...options, connectorId: "github" }));
+    expect(url.searchParams.get("connector_id")).toBe("github");
   });
 
   it("never puts the verifier in the authorization request", () => {
