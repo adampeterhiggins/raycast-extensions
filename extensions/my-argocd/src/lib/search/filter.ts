@@ -1,8 +1,7 @@
 /**
  * Narrows the application list by state, project and so on, from the menu or from the search box.
  *
- * The menu holds one choice, so the search box takes the same filters as words, and they combine:
- * `is:degraded project:web api`.
+ * The search box takes them as words, which combine: `is:degraded project:web api`.
  */
 
 import type { AppSummary } from "../argocd/types";
@@ -63,22 +62,110 @@ export function parseQuery(query: string): ParsedQuery {
   };
 }
 
-/** The menu's choices, other than which instance to search. */
-export const STATE_FILTERS = [
-  { value: "is:attention", title: "Needs attention" },
-  { value: "is:outofsync", title: "Out of sync" },
-  { value: "is:degraded", title: "Degraded" },
-  { value: "is:progressing", title: "Progressing" },
-  { value: "is:syncing", title: "Syncing now" },
-  { value: "is:failed", title: "Last sync failed" },
-  { value: "is:manual", title: "Auto-sync off" },
-] as const;
-
-export function projectsOf(apps: AppSummary[]): string[] {
-  return [...new Set(apps.map((app) => app.project))].sort((a, b) => a.localeCompare(b));
+export interface FilterChoice {
+  value: string;
+  title: string;
+  count: number;
 }
 
-/** Exact, unlike `project:` in the search box, because the menu names one project. */
-export function inProject(project: string): Test {
-  return (app) => app.project === project;
+export interface FilterGroup {
+  title: string;
+  choices: FilterChoice[];
+}
+
+const STATE_GROUPS: readonly (readonly [
+  title: string,
+  choices: readonly (readonly [state: string, title: string])[],
+])[] = [
+  ["Attention", [["attention", "Needs attention"]]],
+  [
+    "Sync",
+    [
+      ["outofsync", "Out of sync"],
+      ["synced", "Synced"],
+    ],
+  ],
+  [
+    "Health",
+    [
+      ["degraded", "Degraded"],
+      ["progressing", "Progressing"],
+      ["missing", "Missing"],
+      ["suspended", "Suspended"],
+      ["healthy", "Healthy"],
+    ],
+  ],
+  [
+    "Deployment",
+    [
+      ["syncing", "Syncing now"],
+      ["failed", "Last sync failed"],
+      ["manual", "Auto-sync off"],
+    ],
+  ],
+];
+
+/** Exact, unlike the words in the search box, because the menu names one of them. */
+const NAMED: Readonly<Record<string, (app: AppSummary) => string | undefined>> = {
+  namespace: (app) => app.destinationNamespace,
+  project: (app) => app.project,
+};
+
+function testOf(value: string): Test {
+  const split = value.indexOf(":");
+  const key = value.slice(0, split);
+  const wanted = value.slice(split + 1);
+  const read = NAMED[key];
+  return read ? (app) => read(app) === wanted : (STATES[wanted] ?? (() => false));
+}
+
+function namedGroup(title: string, key: string, apps: AppSummary[]): FilterGroup {
+  const counts = new Map<string, number>();
+  for (const app of apps) {
+    const name = NAMED[key]?.(app);
+    if (name) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  const choices = [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, count]) => ({ value: `${key}:${name}`, title: name, count }));
+  return { title, choices };
+}
+
+/** Everything the menu offers, with how many applications each would leave. */
+export function filterGroups(apps: AppSummary[]): FilterGroup[] {
+  const states = STATE_GROUPS.map(([title, choices]) => ({
+    title,
+    choices: choices.map(([state, name]) => {
+      const value = `is:${state}`;
+      return { value, title: name, count: apps.filter(testOf(value)).length };
+    }),
+  }));
+  // One project or namespace for everything is no choice at all.
+  const named = [namedGroup("Namespace", "namespace", apps), namedGroup("Project", "project", apps)];
+  return [...states, ...named.filter(({ choices }) => choices.length > 1)];
+}
+
+export function passesFilters(app: AppSummary, chosen: readonly string[]): boolean {
+  return chosen.every((value) => testOf(value)(app));
+}
+
+/** Adds a choice, takes it away if it was on, and replaces another from the same group. */
+export function toggleFilter(groups: FilterGroup[], chosen: readonly string[], value: string): string[] {
+  if (chosen.includes(value)) {
+    return chosen.filter((other) => other !== value);
+  }
+  const rivals = groups.find(({ choices }) => choices.some((choice) => choice.value === value))?.choices ?? [];
+  return [...chosen.filter((other) => !rivals.some((rival) => rival.value === other)), value];
+}
+
+/** Without the groups, because a chosen filter stays on when nothing has it any more. */
+export function filterTitle(value: string): string {
+  const [, ...rest] = value.split(":");
+  const name = rest.join(":");
+  if (!value.startsWith("is:")) {
+    return name;
+  }
+  return STATE_GROUPS.flatMap(([, choices]) => choices).find(([state]) => state === name)?.[1] ?? name;
 }

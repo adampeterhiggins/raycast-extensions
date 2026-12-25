@@ -55,39 +55,6 @@ const ENVIRONMENT_COLOR: Record<Environment, Color> = {
   dev: Color.Blue,
 };
 
-const KIND_ICON: Readonly<Record<string, Icon>> = {
-  Application: Icon.AppWindowGrid3x3,
-  ApplicationSet: Icon.Layers,
-  Deployment: Icon.Rocket,
-  StatefulSet: Icon.HardDrive,
-  DaemonSet: Icon.ComputerChip,
-  Rollout: Icon.Rocket,
-  ReplicaSet: Icon.CopyClipboard,
-  Pod: Icon.Box,
-  Job: Icon.Hammer,
-  CronJob: Icon.Clock,
-  HorizontalPodAutoscaler: Icon.LineChart,
-  ScaledObject: Icon.LineChart,
-  Service: Icon.Network,
-  Ingress: Icon.Globe,
-  HTTPRoute: Icon.Globe,
-  Gateway: Icon.Globe,
-  ConfigMap: Icon.Document,
-  Secret: Icon.Key,
-  ExternalSecret: Icon.Key,
-  PersistentVolumeClaim: Icon.HardDrive,
-  PersistentVolume: Icon.HardDrive,
-  ServiceAccount: Icon.Person,
-};
-
-/** What a resource is by its shape, and how it's doing by its colour. */
-export function kindIcon(kind: string, health: HealthStatus | undefined): { source: Icon; tintColor: Color } {
-  return {
-    source: KIND_ICON[kind] ?? Icon.Dot,
-    tintColor: health ? severityColor(healthSeverity(health)) : Color.SecondaryText,
-  };
-}
-
 export function severityColor(severity: Severity): Color {
   return SEVERITY_COLOR[severity];
 }
@@ -162,7 +129,23 @@ export function humanAge(seconds: number): string {
   if (minutes < 90) {
     return `${minutes} min ago`;
   }
-  return `${Math.round(minutes / 60)} h ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+}
+
+export function ageSince(iso: string): string {
+  return humanAge(Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)));
+}
+
+/** How a resource is doing, as a dot, because a list of different shapes takes longer to scan. */
+export function statusDot(health: HealthStatus | undefined, problem?: string): { source: Icon; tintColor: Color } {
+  if (problem && health !== "Degraded" && health !== "Missing") {
+    return { source: Icon.CircleFilled, tintColor: Color.Orange };
+  }
+  return {
+    source: health ? Icon.CircleFilled : Icon.Circle,
+    tintColor: health ? severityColor(healthSeverity(health)) : Color.SecondaryText,
+  };
 }
 
 /** A commit is known by its first seven characters. Anything else, such as a chart version, is whole. */

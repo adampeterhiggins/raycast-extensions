@@ -8,7 +8,7 @@ This is a fork of [ArgoCD for Raycast](https://github.com/PixiBixi/raycast-argoc
 [Raycast Store](https://www.raycast.com/pixibixi/argocd). What this one changes:
 
 - Servers inside a cluster, reached through a `kubectl port-forward` that the extension runs itself.
-- An application opens as its live resource tree, with logs, events, manifests, restart, rollback and most
+- An application opens as a live summary of its resources, with logs, events, manifests, restart, rollback and most
   of what else the web UI does.
 - Sync and every other change are available on production servers too, still behind a confirmation.
 - Several servers can be added at once from a link.
@@ -196,8 +196,15 @@ quiet until something needs attention.
 
 ## 🔎 Finding an application
 
-Type part of its name, project, namespace or ApplicationSet. The menu next to the search box picks an
-instance, a state or a project. The same filters work as words in the search box, and combine:
+Type part of its name, project, namespace or ApplicationSet. The line above the list says how many there
+are and what is wrong with them.
+
+The **Filter** menu next to the search box (`⌘P`) narrows the list by sync, health, last deployment,
+namespace or project, and shows how many each would leave. `⌘F` offers the same choices and combines them,
+such as "Out of sync" in one namespace. `⌘⇧F` clears them. In Search Applications the menu also picks the
+instance.
+
+The same filters work as words in the search box:
 
 | Word                                   | Keeps                                             |
 | -------------------------------------- | ------------------------------------------------- |
@@ -216,12 +223,15 @@ sync already chosen.
 
 ## 🌳 Inside an application
 
-`↵` opens its resources as the web UI's tree does: a Deployment, with its ReplicaSet and pods under it.
-What needs attention comes first. It updates by itself, every 3 seconds during a rollout and every 15
-otherwise.
+`↵` shows one line for each thing in the application. A Deployment's line has how many of its pods are
+ready and when it was last updated. Anything with a problem moves to the top, with the reason. It updates by
+itself, every 3 seconds during a rollout and every 15 otherwise.
 
-Search by name, kind, image or status, or pick a state or a kind from the menu. Old ReplicaSets and
-Kubernetes' own bookkeeping are left out until you ask for them, and searching finds them anyway.
+`↵` on a Deployment, CronJob or anything else that runs pods opens its own screen: the pods, then what there
+is to look at (logs, events, details, diff) and to do (restart, scale and whatever else the server offers).
+
+Searching finds pods too. ReplicaSets, and what Kubernetes keeps for itself, only appear when you pick their
+kind from the menu.
 
 On a resource:
 
@@ -238,7 +248,7 @@ On a resource:
 | Delete                 | `⌃D`     | 🔒 Normally, at once, or keeping what it created.                                        |
 | Open and copy          |          | Its public address, its page in Argo CD, and `kubectl` commands, a pod's shell included. |
 
-On the application, from the list, the tree or the overview:
+On the application, from the list, its own row or the overview:
 
 | Action                      | Shortcut     | Notes                                                                          |
 | --------------------------- | ------------ | ------------------------------------------------------------------------------ |

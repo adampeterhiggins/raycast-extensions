@@ -31,28 +31,17 @@ interface Props {
    * can have hundreds of rows, so only the selected one gets the rest.
    */
   detailsOnly?: boolean;
+  /** Opens the resource's own screen, for one that has pods or anything else under it. */
+  onOpen?: () => void;
 }
 
-/** The name kubectl takes, with its group when it has one: `deployment.apps`. */
-function kubectlTarget(node: ResourceNode): string {
-  const kind = [node.kind.toLowerCase(), node.group].filter(Boolean).join(".");
-  const scope = node.namespace ? `-n ${node.namespace} ` : "";
-  return `${scope}get ${kind} ${node.name}`;
-}
+type Target = Pick<Props, "app" | "instance" | "node" | "parent" | "onChanged">;
 
-export function ResourceActions({
-  app,
-  instance,
-  node,
-  parent,
-  onChanged,
-  showDetails = true,
-  detailsOnly = false,
-}: Props) {
+/** The changes themselves, each of which asks first. */
+export function useResourceChanges({ app, instance, node, parent, onChanged }: Target) {
   const { push } = useNavigation();
   const client = makeClient(instance);
   const label = `${node.kind} ${node.name}`;
-  const live = node.uid !== undefined;
 
   async function restart() {
     const confirmed = await confirmChange(instance, {
@@ -119,8 +108,56 @@ export function ResourceActions({
     }
   }
 
+  async function run(action: ResourceAction) {
+    if (action.name === "restart") {
+      await restart();
+      return;
+    }
+    if (action.params.length > 0) {
+      push(<ActionForm app={app} instance={instance} node={node} action={action} onChanged={onChanged} />);
+      return;
+    }
+    const confirmed = await confirmChange(instance, { title: `${action.title} ${label}?`, action: action.title });
+    if (
+      confirmed &&
+      (await runChange({ busy: action.title, done: `${action.title}: done`, failed: "The action was refused" }, () =>
+        client.runAction(app, node, action.name),
+      ))
+    ) {
+      onChanged();
+    }
+  }
+
+  return { restart, syncOnly, remove, run };
+}
+
+/** The name kubectl takes, with its group when it has one: `deployment.apps`. */
+function kubectlTarget(node: ResourceNode): string {
+  const kind = [node.kind.toLowerCase(), node.group].filter(Boolean).join(".");
+  const scope = node.namespace ? `-n ${node.namespace} ` : "";
+  return `${scope}get ${kind} ${node.name}`;
+}
+
+export function ResourceActions({
+  app,
+  instance,
+  node,
+  parent,
+  onChanged,
+  showDetails = true,
+  detailsOnly = false,
+  onOpen,
+}: Props) {
+  const { push } = useNavigation();
+  const client = makeClient(instance);
+  const label = `${node.kind} ${node.name}`;
+  const live = node.uid !== undefined;
+
+  const { restart, syncOnly, remove } = useResourceChanges({ app, instance, node, parent, onChanged });
+
   const primary = (
     <>
+      {onOpen ? <Action title="Open" icon={Icon.ArrowRight} onAction={onOpen} /> : null}
       {node.kind === "Application" && node.group === "argoproj.io" ? (
         <Action
           title="Open Application"
@@ -256,8 +293,8 @@ export function ResourceActions({
 }
 
 /** Whatever the server offers for this kind, asked for only when the menu opens. */
-function ServerActions({ app, instance, node, onChanged }: Omit<Props, "parent" | "showDetails" | "detailsOnly">) {
-  const { push } = useNavigation();
+function ServerActions({ app, instance, node, onChanged }: Target) {
+  const { run } = useResourceChanges({ app, instance, node, onChanged });
   const [actions, setActions] = useState<ResourceAction[] | Error | undefined>(undefined);
   const client = makeClient(instance);
 
@@ -266,25 +303,6 @@ function ServerActions({ app, instance, node, onChanged }: Omit<Props, "parent" 
       setActions(await client.listActions(app, node));
     } catch (error) {
       setActions(error as Error);
-    }
-  }
-
-  async function run(action: ResourceAction) {
-    if (action.params.length > 0) {
-      push(<ActionForm app={app} instance={instance} node={node} action={action} onChanged={onChanged} />);
-      return;
-    }
-    const confirmed = await confirmChange(instance, {
-      title: `${action.title} ${node.kind} ${node.name}?`,
-      action: action.title,
-    });
-    if (
-      confirmed &&
-      (await runChange({ busy: action.title, done: `${action.title}: done`, failed: "The action was refused" }, () =>
-        client.runAction(app, node, action.name),
-      ))
-    ) {
-      onChanged();
     }
   }
 
@@ -310,7 +328,7 @@ function ServerActions({ app, instance, node, onChanged }: Omit<Props, "parent" 
   );
 }
 
-interface ActionFormProps extends Omit<Props, "parent" | "showDetails" | "detailsOnly"> {
+interface ActionFormProps extends Target {
   action: ResourceAction;
 }
 
