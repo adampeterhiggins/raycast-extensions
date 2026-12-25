@@ -11,6 +11,7 @@ import { Action, ActionPanel, Color, Icon, List, useNavigation } from "@raycast/
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppDetail, AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
+import { confirmChange, runChange } from "./change";
 import { makeClient } from "./deps";
 import { OpenInArgoAction } from "./openInArgo";
 import { healthIcon, phaseIcon, syncIcon } from "./statusVisuals";
@@ -89,12 +90,34 @@ export function SyncStatus({ app, instance }: Props) {
   }, [app.name, app.namespace, instance]);
 
   const phase = detail?.phase;
+
+  async function terminate() {
+    const confirmed = await confirmChange(instance, {
+      title: `Stop the sync of ${app.name}?`,
+      message: "What it already applied stays applied.",
+      action: "Stop the Sync",
+    });
+    if (confirmed) {
+      await runChange({ busy: "Stopping", done: "Stopping the sync", failed: "Could not stop it" }, () =>
+        makeClient(instance).terminateOperation(app),
+      );
+    }
+  }
+
   const path = makeClient(instance).appPath(app.name, app.namespace);
 
   const actions = (
     <ActionPanel>
       <OpenInArgoAction instance={instance} path={path} />
-      {watching ? <Action title="Stop Watching" icon={Icon.Stop} onAction={stop} /> : null}
+      {watching ? <Action title="Stop Watching" icon={Icon.EyeDisabled} onAction={stop} /> : null}
+      {instance.allowWrite && phase === "Running" ? (
+        <Action
+          title="Stop the Sync"
+          icon={Icon.Stop}
+          style={Action.Style.Destructive}
+          onAction={() => void terminate()}
+        />
+      ) : null}
       <Action title="Back" icon={Icon.ArrowLeft} onAction={pop} />
     </ActionPanel>
   );

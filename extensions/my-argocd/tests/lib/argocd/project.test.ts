@@ -402,10 +402,22 @@ describe("projectHistory", () => {
     expect(history[2]?.initiatedBy).toBe("someone");
   });
 
-  it("caps the history, because ArgoCD keeps a long one", () => {
-    const long = { history: Array.from({ length: 20 }, (_, index) => ({ revision: `r${index}` })) };
-    expect(projectHistory(long)).toHaveLength(5);
-    expect(projectHistory(long, 2).map((entry) => entry.revision)).toEqual(["r19", "r18"]);
+  it("keeps every deployment and its id, because each can be rolled back to", () => {
+    const long = { history: Array.from({ length: 10 }, (_, id) => ({ id, revision: `r${id}` })) };
+    expect(projectHistory(long).map((entry) => entry.id)).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  });
+
+  it("reads a missing id as zero, which is how the first deployment arrives", () => {
+    expect(projectHistory({ history: [{ revision: "aaa" }] })[0]?.id).toBe(0);
+  });
+
+  it("takes the first source's revision from an application with several", () => {
+    const [entry] = projectHistory({
+      history: [
+        { id: 1, revisions: ["aaa", "bbb"], sources: [{ repoURL: "https://x.example/a", targetRevision: "main" }] },
+      ],
+    });
+    expect(entry).toMatchObject({ revision: "aaa", targetRevision: "main", repoUrl: "https://x.example/a" });
   });
 
   it("returns nothing for an application that never deployed", () => {

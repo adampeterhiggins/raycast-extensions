@@ -23,11 +23,21 @@ export interface AppSummary {
   revision: string | undefined;
   /** Name of the ApplicationSet that generated this application, when there is one. */
   appSetName: string | undefined;
+  autoSync: boolean;
   /**
    * Lowercased, space-joined searchable text, precomputed at projection time. Building it once
    * here is what keeps a keystroke from re-lowercasing a few thousand strings.
    */
   haystack: string;
+}
+
+/** What it takes to name one resource to the API. */
+export interface ResourceRef {
+  group: string;
+  version: string;
+  kind: string;
+  namespace: string;
+  name: string;
 }
 
 export interface SyncResultResource {
@@ -50,12 +60,7 @@ export interface AppCondition {
  * manages. It comes inside the application object, so the whole resource inventory costs no
  * extra request, which is why the detail view leads with it.
  */
-export interface ResourceStatus {
-  group: string;
-  version: string;
-  kind: string;
-  namespace: string;
-  name: string;
+export interface ResourceStatus extends ResourceRef {
   /** "Synced", "OutOfSync", or empty when ArgoCD has not compared it yet. */
   status: SyncStatus | "";
   health: HealthStatus | undefined;
@@ -81,6 +86,10 @@ export interface SyncPolicy {
 }
 
 export interface HistoryEntry {
+  /** What a rollback names. Revisions repeat, and this doesn't. */
+  id: number;
+  targetRevision: string | undefined;
+  repoUrl: string | undefined;
   revision: string | undefined;
   deployedAt: string | undefined;
   deployStartedAt: string | undefined;

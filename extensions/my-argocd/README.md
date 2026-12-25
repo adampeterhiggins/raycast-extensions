@@ -8,7 +8,9 @@ This is a fork of [ArgoCD for Raycast](https://github.com/PixiBixi/raycast-argoc
 [Raycast Store](https://www.raycast.com/pixibixi/argocd). What this one changes:
 
 - Servers inside a cluster, reached through a `kubectl port-forward` that the extension runs itself.
-- Sync is available on production servers too, still behind a confirmation.
+- An application opens as its live resource tree, with logs, events, manifests, restart, rollback and most
+  of what else the web UI does.
+- Sync and every other change are available on production servers too, still behind a confirmation.
 - Several servers can be added at once from a link.
 - Signing in does not end the `argocd` CLI's own session, and the mode that borrowed that session is gone.
 
@@ -40,15 +42,15 @@ extension.
 
 **Manage Instances** → add → fill in:
 
-| Field               | Notes                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| Name                | How it is labelled in results, for example `prod-tooling`.                            |
-| Connection          | Direct, or a Kubernetes port forward. See below.                                      |
-| Server URL          | For a direct connection. The base URL of the Argo CD web UI, `https` only.            |
-| Environment         | `prod`, `preprod`, `canary` or `dev`. Sets the badge colour and the sync warning.     |
-| Authentication      | See below.                                                                            |
-| Allow sync          | On by default. Off hides the sync actions, and the client then refuses any write too. |
-| Include in searches | Off keeps it configured without querying it.                                          |
+| Field               | Notes                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| Name                | How it is labelled in results, for example `prod-tooling`.                              |
+| Connection          | Direct, or a Kubernetes port forward. See below.                                        |
+| Server URL          | For a direct connection. The base URL of the Argo CD web UI, `https` only.              |
+| Environment         | `prod`, `preprod`, `canary` or `dev`. Sets the badge colour and the sync warning.       |
+| Authentication      | See below.                                                                              |
+| Allow sync          | On by default. Off hides everything that makes a change, and the client refuses it too. |
+| Include in searches | Off keeps it configured without querying it.                                            |
 
 Stored in Raycast's local storage. No hostname is committed here.
 
@@ -192,24 +194,80 @@ A value that does not parse falls back to the default; out of range is clamped.
 `Monitor` adds **When everything is healthy**, off by default, so the menu bar stays
 quiet until something needs attention.
 
-## ⌨️ Application actions
+## 🔎 Finding an application
 
-| Action                               | Shortcut          | Notes                                                                                            |
-| ------------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
-| Show details                         | `↵`               | Leads with the resources needing attention, then the deployed commit and the recent deployments. |
-| Show resources                       | `⌘O`              | Every managed object with sync, health, sync wave, hook and prune flags. Costs no request.       |
-| Show diff                            | `⌘D`              | What is out of sync. Offered when the application is out of sync.                                |
-| Show sync status                     | `⌘Y`              | Follows a running sync until it finishes.                                                        |
-| Refresh                              | `⌘R` / `⌘⇧R`      | Normal, or hard. A read, so it works on read-only instances.                                     |
-| Sync with options                    |                   | 🔒 Only where write operations are allowed.                                                      |
-| Quick sync                           |                   | 🔒 Default options, behind a confirmation.                                                       |
-| Show sibling applications            |                   | The others the same ApplicationSet generated.                                                    |
-| Open in ArgoCD                       |                   | The application, or one selected resource from the resources view.                               |
-| Copy name, copy URL, open repository | `⌘⇧C` for the URL |                                                                                                  |
+Type part of its name, project, namespace or ApplicationSet. The menu next to the search box picks an
+instance, a state or a project. The same filters work as words in the search box, and combine:
 
-From the resources view each resource also offers its own diff, a deep link, and **Copy kubectl
-command**. The detail view shows the sync policy as tags: `automated`, `prune`, `self-heal`, or
-`manual`.
+| Word                                   | Keeps                                             |
+| -------------------------------------- | ------------------------------------------------- |
+| `is:attention`                         | Anything degraded, missing or out of sync         |
+| `is:outofsync`, `is:synced`            | By sync status                                    |
+| `is:degraded`, `is:progressing`, …     | By health: also `healthy`, `missing`, `suspended` |
+| `is:syncing`, `is:failed`              | A sync is running, or the last one failed         |
+| `is:auto`, `is:manual`                 | Whether auto-sync is on                           |
+| `project:`, `ns:`, `cluster:`, `repo:` | Anything containing the text after it             |
+
+So `is:degraded project:web api` finds the degraded applications of the web project that match "api".
+`⌘.` pins an application to the top of the list.
+
+**Sync or Refresh Several** (`⌘⇧B`) starts with the applications the list is showing, with the ones out of
+sync already chosen.
+
+## 🌳 Inside an application
+
+`↵` opens its resources as the web UI's tree does: a Deployment, with its ReplicaSet and pods under it.
+What needs attention comes first. It updates by itself, every 3 seconds during a rollout and every 15
+otherwise.
+
+Search by name, kind, image or status, or pick a state or a kind from the menu. Old ReplicaSets and
+Kubernetes' own bookkeeping are left out until you ask for them, and searching finds them anyway.
+
+On a resource:
+
+| Action                 | Shortcut | Notes                                                                                    |
+| ---------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| Show details           | `↵`      | Containers and why they stopped, recent events, and the live manifest.                   |
+| Show logs              | `⌘L`     | See below.                                                                               |
+| Show diff              | `⌘D`     | For a resource that is in git.                                                           |
+| Show events            | `⌘E`     |                                                                                          |
+| Show manifest from git |          | What git asks for, rendered.                                                             |
+| Restart                | `⌘⌥R`    | 🔒 Deployments, StatefulSets, DaemonSets and Rollouts.                                   |
+| More actions           | `⌘⇧A`    | 🔒 Whatever the server offers for that kind: scale, pause, promote, or its own.          |
+| Sync only this         |          | 🔒 Hooks don't run for a partial sync, and it isn't in the history.                      |
+| Delete                 | `⌃D`     | 🔒 Normally, at once, or keeping what it created.                                        |
+| Open and copy          |          | Its public address, its page in Argo CD, and `kubectl` commands, a pod's shell included. |
+
+On the application, from the list, the tree or the overview:
+
+| Action                      | Shortcut     | Notes                                                                          |
+| --------------------------- | ------------ | ------------------------------------------------------------------------------ |
+| Sync                        | `⌘S`         | 🔒 With the application's own options.                                         |
+| Sync with options           | `⌘⇧S`        | 🔒 See below.                                                                  |
+| Stop the running sync       |              | 🔒 While there is one.                                                         |
+| Auto-sync                   |              | 🔒 On or off, pruning and self-heal.                                           |
+| Show overview               | `⌘I`         | Conditions, the deployed commit, sync policy, source and destination.          |
+| Show application diff       | `⌘⇧D`        | Everything out of sync.                                                        |
+| Show history and roll back  | `⌘⇧H`        | 🔒 Argo CD can't roll back while auto-sync is on, so that is turned off first. |
+| Show last sync              | `⌘Y`         | Follows a running one until it finishes.                                       |
+| Show application events     | `⌘⇧E`        |                                                                                |
+| Refresh, hard refresh       | `⌘R` / `⌘⇧R` | In the list these reload the list. Allowed on read-only instances.             |
+| Show sibling applications   |              | The others the same ApplicationSet generated.                                  |
+| Open source, commit, web UI |              | Links to commits and folders work for GitHub and GitLab.                       |
+
+🔒 Asks first, naming the instance and saying when it is production. Hidden where **Allow sync** is off.
+
+### Logs
+
+One line per row, newest first, following new ones. A structured line shows its message, and `↵` shows
+the rest. Typing filters the lines that are loaded. **Search Older Logs Too** (`⌘F`) has the server search
+further back. The menu picks a container, or one from before its last restart, which is where the reason
+for a crash usually is.
+
+### What still needs the web UI
+
+Creating or deleting an application, editing its manifests or parameters, project and repository
+settings, and the web terminal. For a shell, copy the `kubectl exec` command.
 
 ## 🔄 Sync options
 
@@ -230,7 +288,7 @@ naming the application, the instance and its environment.
 | Skip schema validation | `syncOptions += Validate=false`                   |
 | Retry, retry limit     | `retryStrategy`, backoff 5s doubling capped at 3m |
 
-🔒 Where **Allow sync** is off these actions do not exist, and the client refuses a write
+🔒 Where **Allow sync** is off nothing that makes a change is offered, and the client refuses it
 independently of the UI. Argo CD's own permissions apply either way.
 
 ## 📊 Menu bar
@@ -269,7 +327,7 @@ second and lists still render from cache. `⌘T` re-probes; the result is cached
 | 🟠 amber dot with a status                             | The instance answered something other than 2xx on `/api/version`. Usually the URL points at something that is not an ArgoCD.                                                                      |
 | "cached 12 min ago, refresh failed"                    | The cached list is shown on purpose. The reason is in the section subtitle; `⌘R` retries that instance alone.                                                                                     |
 | Search ApplicationSets is empty                        | Open Search Applications once so the reconstruction has a cache. [Why](https://github.com/PixiBixi/raycast-argocd/blob/main/openwiki/domain/argocd-api.md#applicationsets-are-filtered-silently). |
-| The sync action is missing                             | **Allow sync** is off for that instance.                                                                                                                                                          |
+| Sync, restart or delete is missing                     | **Allow sync** is off for that instance.                                                                                                                                                          |
 | "Your Google Cloud login has expired"                  | `gcloud auth login` in a terminal. The port forward can't reach the cluster without it.                                                                                                           |
 | "Port 18080 on this Mac is in use"                     | Something else holds the port that the server's own address names, often a port forward you started by hand. Stop it.                                                                             |
 | Port forward up, but Argo CD "didn't answer over HTTP" | The server speaks HTTPS inside the cluster, or the service is not Argo CD.                                                                                                                        |
@@ -280,6 +338,9 @@ second and lists still render from cache. `⌘T` re-probes; the result is cached
 ```sh
 npm test && npm run typecheck && npm run lint && npm run build
 ```
+
+`tests/ui` renders the screens without Raycast, against a stand-in for its API. `throwaway-server.test.ts`
+runs every read and change against a real Argo CD on this machine, and explains how.
 
 `npm run build` writes into Raycast's own extensions folder. To check a build without that, use
 `npx ray build -o <folder>`.

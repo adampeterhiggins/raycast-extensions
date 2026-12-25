@@ -1,9 +1,10 @@
-import { Action, ActionPanel, Alert, Form, Icon, Toast, confirmAlert, showToast, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Form, Icon, Toast, showToast, useNavigation } from "@raycast/api";
 import { useState } from "react";
 import { ValidationError } from "../lib/config/instances";
 import { DEFAULT_SYNC_FORM, buildSyncRequest, describeSyncRequest, type SyncFormValues } from "../lib/argocd/sync";
 import type { AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
+import { confirmChange } from "./change";
 import { makeClient } from "./deps";
 import { SyncStatus } from "./SyncStatus";
 
@@ -45,11 +46,10 @@ export function SyncForm({ app, instance }: Props) {
     // A dry run changes nothing on the cluster, so it does not need a confirmation. Everything
     // else names the instance and its environment before it goes anywhere.
     if (!values.dryRun) {
-      const confirmed = await confirmAlert({
-        title: `Sync ${app.name} on ${instance.name}?`,
-        message: `${instance.env === "prod" ? "This is a production instance. " : ""}${describeSyncRequest(body)}`,
-        icon: Icon.Warning,
-        primaryAction: { title: "Sync", style: Alert.ActionStyle.Destructive },
+      const confirmed = await confirmChange(instance, {
+        title: `Sync ${app.name}?`,
+        message: describeSyncRequest(body),
+        action: "Sync",
       });
       if (!confirmed) {
         return;
