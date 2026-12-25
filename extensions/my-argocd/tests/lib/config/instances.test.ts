@@ -5,6 +5,7 @@ import {
   findInstance,
   instanceAddress,
   instanceHost,
+  instancesIn,
   normalizeBaseUrl,
   parseInstances,
   removeInstance,
@@ -160,6 +161,23 @@ describe("findInstance", () => {
   it("finds nothing rather than guessing", () => {
     expect(findInstance(list, { instanceId: "x", instanceName: "Canary" })).toBeUndefined();
     expect(findInstance(list, {})).toBeUndefined();
+  });
+});
+
+describe("instancesIn", () => {
+  const list = [
+    instance({ id: "a", env: "dev" }),
+    instance({ id: "b", env: "prod" }),
+    instance({ id: "c", env: "prod", enabled: false }),
+    instance({ id: "d", env: "prod" }),
+  ];
+
+  it("keeps every searched instance in the environment, and nothing from another", () => {
+    expect(instancesIn(list, "prod").map(({ id }) => id)).toEqual(["b", "d"]);
+  });
+
+  it("finds nothing rather than falling back to another environment", () => {
+    expect(instancesIn(list, "canary")).toEqual([]);
   });
 });
 

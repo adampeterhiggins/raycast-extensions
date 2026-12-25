@@ -33,6 +33,55 @@
       ]
     },
     {
+      "name": "search-dev",
+      "title": "Argo CD: Dev",
+      "subtitle": "My Argo CD",
+      "description": "Search the applications on the instances marked as dev. Give it a hotkey to open them directly.",
+      "mode": "view",
+      "keywords": [
+        "app",
+        "argo",
+        "dev"
+      ]
+    },
+    {
+      "name": "search-prod",
+      "title": "Argo CD: Prod",
+      "subtitle": "My Argo CD",
+      "description": "Search the applications on the instances marked as prod. Give it a hotkey to open them directly.",
+      "mode": "view",
+      "keywords": [
+        "app",
+        "argo",
+        "prod"
+      ]
+    },
+    {
+      "name": "search-canary",
+      "title": "Argo CD: Canary",
+      "subtitle": "My Argo CD",
+      "description": "Search the applications on the instances marked as canary. Give it a hotkey to open them directly.",
+      "mode": "view",
+      "keywords": [
+        "app",
+        "argo",
+        "canary"
+      ]
+    },
+    {
+      "name": "search-preprod",
+      "title": "Argo CD: Preprod",
+      "subtitle": "My Argo CD",
+      "description": "Search the applications on the instances marked as preprod. Give it a hotkey to open them directly.",
+      "mode": "view",
+      "keywords": [
+        "app",
+        "argo",
+        "preprod"
+      ],
+      "disabledByDefault": true
+    },
+    {
       "name": "search-applicationsets",
       "title": "Search ApplicationSets",
       "subtitle": "My Argo CD",
