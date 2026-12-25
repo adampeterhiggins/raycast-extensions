@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ValidationError,
   credentialsInvalidatedBy,
+  findInstance,
   instanceAddress,
   instanceHost,
   normalizeBaseUrl,
@@ -142,6 +143,23 @@ describe("upsertInstance", () => {
     const list = [instance({ id: "a", name: "a" })];
     upsertInstance(list, instance({ id: "b", name: "b" }));
     expect(list).toHaveLength(1);
+  });
+});
+
+describe("findInstance", () => {
+  const list = [instance({ id: "a", name: "Dev" }), instance({ id: "b", name: "Prod" })];
+
+  it("follows an instance that was renamed", () => {
+    expect(findInstance(list, { instanceId: "b", instanceName: "Production" })?.id).toBe("b");
+  });
+
+  it("falls back to the name, for a shortcut made on another Mac", () => {
+    expect(findInstance(list, { instanceId: "elsewhere", instanceName: "prod" })?.id).toBe("b");
+  });
+
+  it("finds nothing rather than guessing", () => {
+    expect(findInstance(list, { instanceId: "x", instanceName: "Canary" })).toBeUndefined();
+    expect(findInstance(list, {})).toBeUndefined();
   });
 });
 

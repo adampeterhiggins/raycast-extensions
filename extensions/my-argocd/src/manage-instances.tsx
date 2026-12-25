@@ -13,6 +13,7 @@ import {
   Keyboard,
   type LaunchProps,
 } from "@raycast/api";
+import { createDeeplink } from "@raycast/utils";
 import { randomUUID } from "node:crypto";
 import { useCallback, useEffect, useState } from "react";
 import { UNKNOWN_REACHABILITY, type Reachability } from "./lib/argocd/probe";
@@ -24,6 +25,7 @@ import {
   removeInstance,
   upsertInstance,
   type ArgoInstance,
+  type InstanceReference,
 } from "./lib/config/instances";
 import { InstanceForm } from "./ui/InstanceForm";
 import {
@@ -44,6 +46,12 @@ import { environmentColor, reachabilityIcon, reachabilityText } from "./ui/statu
 interface ManageLaunchContext {
   /** Instances to add or update, from a deeplink. Confirmed before anything is saved. */
   importInstances?: unknown;
+}
+
+/** Opens Search Applications on one instance. Saved as a quicklink, it can have its own hotkey. */
+function searchDeeplink(instance: ArgoInstance): string {
+  const context: InstanceReference = { instanceId: instance.id, instanceName: instance.name };
+  return createDeeplink({ command: "search-applications", context: { ...context } });
 }
 
 async function importInstances(existing: ArgoInstance[], input: unknown): Promise<ArgoInstance[]> {
@@ -258,6 +266,11 @@ export default function ManageInstances({ launchContext }: LaunchProps<{ launchC
                 </ActionPanel.Section>
                 <ActionPanel.Section>
                   <OpenInArgoAction instance={instance} title="Open Argo CD" />
+                  <Action.CreateQuicklink
+                    title="Create Quicklink for Instance"
+                    icon={Icon.Link}
+                    quicklink={{ name: `Argo CD: ${instance.name}`, link: searchDeeplink(instance) }}
+                  />
                   {activePortForward(instance) ? (
                     <Action
                       title="Disconnect Port Forward"
