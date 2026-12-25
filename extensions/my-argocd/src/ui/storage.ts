@@ -22,6 +22,7 @@ const INSTANCES_KEY = "instances/v1";
 const RECENTS_KEY = "recents/v1";
 const REACHABILITY_KEY = "reachability/v1";
 const SCOPE_KEY = "scope/v1";
+const PINS_KEY = "pins/v1";
 
 const MAX_RECENTS = 10;
 
@@ -75,8 +76,8 @@ export async function saveInstances(instances: ArgoInstance[]): Promise<void> {
   }
 }
 
-export async function loadRecentKeys(): Promise<string[]> {
-  const raw = await LocalStorage.getItem<string>(RECENTS_KEY);
+async function loadKeys(storageKey: string): Promise<string[]> {
+  const raw = await LocalStorage.getItem<string>(storageKey);
   if (!raw) {
     return [];
   }
@@ -86,6 +87,18 @@ export async function loadRecentKeys(): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+export function loadRecentKeys(): Promise<string[]> {
+  return loadKeys(RECENTS_KEY);
+}
+
+export function loadPins(): Promise<string[]> {
+  return loadKeys(PINS_KEY);
+}
+
+export function savePins(keys: string[]): Promise<void> {
+  return LocalStorage.setItem(PINS_KEY, JSON.stringify(keys));
 }
 
 export async function pushRecentKey(key: string): Promise<void> {

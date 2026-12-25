@@ -20,10 +20,14 @@ import { activePortForward, instanceHost, type ArgoInstance } from "../config/in
 import { AuthError } from "../auth/provider";
 import { ApiError, ForbiddenError, NetworkError, NotFoundError, ReadOnlyInstanceError, TimeoutError } from "./errors";
 import { projectAppSet, type AppSetSummary } from "./appset";
-import { projectDetail, projectResourceDiff, projectRevisionMetadata, projectSummary } from "./project";
+import { projectActions, type ResourceAction } from "./actions";
+import { projectEvents, type ResourceEvent } from "./events";
+import { asString, dig } from "./json";
+import { logQuery, readLogStream, type LogLine, type LogRequest } from "./logs";
+import { projectDetail, projectResourceDiff, projectRevisionMetadata, projectStates, projectSummary } from "./project";
 import { decodeStream, streamArrayItems } from "./stream";
 import type { SyncRequest } from "./sync";
-import type { AppDetail, AppSummary, ResourceDiff, ResourceStatus, RevisionMetadata } from "./types";
+import type { AppDetail, AppSummary, ResourceDiff, ResourceRef, ResourceStatus, RevisionMetadata } from "./types";
 
 export interface ClientDeps {
   fetch: typeof globalThis.fetch;
@@ -42,6 +46,40 @@ export interface AppSetListResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
+
+/** An application, by the two parts of its name. An AppSummary is one. */
+export type AppRef = Pick<AppSummary, "name" | "namespace">;
+
+/** A change to `spec.syncPolicy.automated`. What is left out stays as it is. */
+export interface AutoSyncChange {
+  enabled?: boolean;
+  prune?: boolean;
+  selfHeal?: boolean;
+}
+
+export interface DeleteOptions {
+  /** Doesn't wait for a graceful shutdown. */
+  force?: boolean;
+  /** Leaves behind what the resource created. */
+  orphan?: boolean;
+}
+
+function resourceQuery(app: AppRef, resource: ResourceRef): Record<string, string> {
+  return {
+    appNamespace: app.namespace,
+    namespace: resource.namespace,
+    resourceName: resource.name,
+    version: resource.version,
+    group: resource.group,
+    kind: resource.kind,
+  };
+}
+
+function appApi(app: AppRef, suffix = ""): string {
+  return `/api/v1/applications/${encodeURIComponent(app.name)}${suffix}`;
+}
 
 export class ArgoClient {
   constructor(
@@ -175,21 +213,183 @@ export class ArgoClient {
   }
 
   /** Deep link that opens the application with one resource selected in the web UI. */
-  resourcePath(name: string, appNamespace: string, resource: ResourceStatus): string {
+  resourcePath(name: string, appNamespace: string, resource: Omit<ResourceRef, "version">, tab = "diff"): string {
     const node = [resource.group, resource.kind, resource.namespace, resource.name].join("/");
-    const params = new URLSearchParams({ node, tab: "diff" });
+    const params = new URLSearchParams({ node, tab });
     return `${this.appPath(name, appNamespace)}?${params.toString()}`;
   }
 
+  /** The raw tree. `buildNodes` turns it into rows. */
+  getResourceTree(app: AppRef, signal?: AbortSignal): Promise<unknown> {
+    return this.get(appApi(app, "/resource-tree"), { appNamespace: app.namespace }, signal);
+  }
+
+  /** What is in the cluster now. The server masks the values of a Secret. */
+  async getLiveManifest(app: AppRef, resource: ResourceRef, signal?: AbortSignal): Promise<unknown> {
+    const body = await this.get(appApi(app, "/resource"), resourceQuery(app, resource), signal);
+    return JSON.parse(asString(dig(body, "manifest")) ?? "null") ?? undefined;
+  }
+
+  /** What git asks for. Undefined for a resource the application doesn't manage itself. */
+  async getDesiredManifest(app: AppRef, resource: ResourceRef, signal?: AbortSignal): Promise<unknown> {
+    const { version, group, kind, namespace, name } = resource;
+    const [states] = await this.streamList(appApi(app, "/managed-resources"), projectStates, signal, {
+      appNamespace: app.namespace,
+      version,
+      group,
+      kind,
+      namespace,
+      name,
+    });
+    return states?.desired;
+  }
+
+  /** Without a resource, the events of the application itself. */
+  async getEvents(
+    app: AppRef,
+    resource?: ResourceRef & { uid: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<ResourceEvent[]> {
+    const query: Record<string, string> = { appNamespace: app.namespace };
+    if (resource) {
+      query.resourceNamespace = resource.namespace;
+      query.resourceName = resource.name;
+      query.resourceUID = resource.uid ?? "";
+    }
+    return projectEvents(await this.get(appApi(app, "/events"), query, signal));
+  }
+
+  async getLogs(app: AppRef, request: LogRequest, signal?: AbortSignal): Promise<LogLine[]> {
+    const response = await this.send(
+      "GET",
+      appApi(app, "/logs"),
+      { appNamespace: app.namespace, ...logQuery(request) },
+      undefined,
+      signal,
+    );
+    if (!response.body) {
+      return [];
+    }
+    let result;
+    try {
+      result = await readLogStream(decodeStream(response.body));
+    } catch (error) {
+      throw isAbort(error)
+        ? new TimeoutError(`${this.instance.name} did not finish sending the logs in time.`)
+        : new NetworkError(`The connection to ${this.instance.name} was interrupted.`);
+    }
+    if (result.error && result.lines.length === 0) {
+      throw new ApiError(result.error, response.status);
+    }
+    return result.lines;
+  }
+
+  async listActions(app: AppRef, resource: ResourceRef, signal?: AbortSignal): Promise<ResourceAction[]> {
+    return projectActions(await this.get(appApi(app, "/resource/actions"), resourceQuery(app, resource), signal));
+  }
+
   async sync(name: string, appNamespace: string, body: SyncRequest, signal?: AbortSignal): Promise<void> {
+    await this.write("POST", appApi({ name, namespace: appNamespace }, "/sync"), { appNamespace }, body, signal);
+  }
+
+  async terminateOperation(app: AppRef): Promise<void> {
+    await this.write("DELETE", appApi(app, "/operation"), { appNamespace: app.namespace });
+  }
+
+  /** The server refuses this while auto-sync is on, because auto-sync would undo it. */
+  async rollback(app: AppRef, id: number, prune = false): Promise<void> {
+    await this.write(
+      "POST",
+      appApi(app, "/rollback"),
+      {},
+      {
+        name: app.name,
+        appNamespace: app.namespace,
+        id,
+        prune,
+      },
+    );
+  }
+
+  async setAutoSync(app: AppRef, change: AutoSyncChange): Promise<AppDetail> {
+    const updated = await this.patchAutoSync(app, change);
+    if (change.enabled !== false || !updated.syncPolicy.automated) {
+      return updated;
+    }
+    // Before Argo CD 3 there is no `enabled`: auto-sync is on for as long as the block is there.
+    return this.patchAutoSync(app, null);
+  }
+
+  private async patchAutoSync(app: AppRef, automated: AutoSyncChange | null): Promise<AppDetail> {
+    const body = await this.write(
+      "PATCH",
+      appApi(app),
+      {},
+      {
+        name: app.name,
+        appNamespace: app.namespace,
+        patchType: "merge",
+        patch: JSON.stringify({ spec: { syncPolicy: { automated } } }),
+      },
+    );
+    return this.toDetail(body);
+  }
+
+  async runAction(
+    app: AppRef,
+    resource: ResourceRef,
+    action: string,
+    params: Record<string, string> = {},
+  ): Promise<void> {
+    const parameters = Object.entries(params).map(([name, value]) => ({ name, value }));
+    try {
+      await this.write(
+        "POST",
+        appApi(app, "/resource/actions/v2"),
+        {},
+        {
+          ...resourceQuery(app, resource),
+          name: app.name,
+          action,
+          ...(parameters.length > 0 ? { resourceActionParameters: parameters } : {}),
+        },
+      );
+    } catch (error) {
+      // Older servers only have the first version, which takes no parameters.
+      if (!(error instanceof NotFoundError) || parameters.length > 0) {
+        throw error;
+      }
+      await this.write("POST", appApi(app, "/resource/actions"), resourceQuery(app, resource), action);
+    }
+  }
+
+  async deleteResource(app: AppRef, resource: ResourceRef, options: DeleteOptions = {}): Promise<void> {
+    await this.write("DELETE", appApi(app, "/resource"), {
+      ...resourceQuery(app, resource),
+      force: String(options.force ?? false),
+      orphan: String(options.orphan ?? false),
+    });
+  }
+
+  /** Every change goes through here, so an instance set to read-only can't be changed by any of them. */
+  private async write(
+    method: Exclude<Method, "GET">,
+    path: string,
+    query: Record<string, string>,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     if (!this.instance.allowWrite) {
       throw new ReadOnlyInstanceError(this.instance.name);
     }
-    await this.request("POST", `/api/v1/applications/${encodeURIComponent(name)}/sync`, { appNamespace }, body, signal);
+    return this.request(method, path, query, body, signal);
   }
 
   private async readApplication(name: string, query: Record<string, string>, signal?: AbortSignal): Promise<AppDetail> {
-    const body = await this.get(`/api/v1/applications/${encodeURIComponent(name)}`, query, signal);
+    return this.toDetail(await this.get(`/api/v1/applications/${encodeURIComponent(name)}`, query, signal));
+  }
+
+  private toDetail(body: unknown): AppDetail {
     const detail = projectDetail(body, this.instance.id);
     if (!detail) {
       throw new ApiError(`${this.instance.name} returned an application without a name.`, 200);
@@ -202,7 +402,7 @@ export class ArgoClient {
   }
 
   private async request(
-    method: "GET" | "POST",
+    method: Method,
     path: string,
     query: Record<string, string>,
     body: unknown,
@@ -221,7 +421,7 @@ export class ArgoClient {
 
   /** Performs the request and maps a failure to a typed error, leaving the body unread. */
   private async send(
-    method: "GET" | "POST",
+    method: Method,
     path: string,
     query: Record<string, string>,
     body: unknown,
@@ -243,7 +443,8 @@ export class ArgoClient {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     };
-    if (body !== undefined) {
+    // Argo CD refuses any change without this, a DELETE with no body included.
+    if (method !== "GET") {
       headers["Content-Type"] = "application/json";
     }
 

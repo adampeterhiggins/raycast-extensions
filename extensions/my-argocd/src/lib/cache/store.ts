@@ -16,9 +16,9 @@ import type { AppSummary } from "../argocd/types";
 /**
  * Bumped to 2 when resourceVersion left the entry: list responses are streamed now, and the
  * top-level metadata is never seen. A schema change discards old entries, which one refresh
- * rebuilds.
+ * rebuilds. 3 added autoSync.
  */
-export const CACHE_SCHEMA = 2;
+export const CACHE_SCHEMA = 3;
 
 export interface CacheEntry {
   schema: number;

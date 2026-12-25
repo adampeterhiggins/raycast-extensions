@@ -14,11 +14,13 @@ import { UnreachableError } from "../lib/argocd/errors";
 import { AuthError } from "../lib/auth/provider";
 import type { AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
-import { defaultOrder, rankApps } from "../lib/search/score";
+import { parseQuery } from "../lib/search/filter";
+import { appKey, defaultOrder, rankApps } from "../lib/search/score";
 import { ApplicationListItem } from "./ApplicationListItem";
 import { FailedInstanceItem } from "./FailedInstanceItem";
 import { humanAge } from "./statusVisuals";
 import type { InstanceState } from "./useApplications";
+import { usePins } from "./usePins";
 
 interface Props {
   states: InstanceState[];
@@ -31,7 +33,7 @@ interface Props {
   // Taken from the component rather than rebuilt from List.Dropdown: an equivalent-looking
   // ReactElement<DropdownProps> is not assignable to it under newer @types/react.
   searchBarAccessory?: ComponentProps<typeof List>["searchBarAccessory"];
-  /** Restricts the rows without hiding the instance sections, used by the ApplicationSet view. */
+  /** Restricts the rows without hiding the instance sections. */
   filter?: (app: AppSummary) => boolean;
   emptyTitle?: string;
 }
@@ -65,17 +67,20 @@ export function ApplicationListView({
   emptyTitle,
 }: Props) {
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string | undefined>(undefined);
+  const { pins, togglePin } = usePins();
+  const { text, test } = useMemo(() => parseQuery(query), [query]);
 
   const instanceById = useMemo(() => new Map(states.map((state) => [state.instance.id, state.instance])), [states]);
 
   const apps = useMemo(() => {
     const all = states.flatMap((state) => state.apps);
-    return filter ? all.filter(filter) : all;
-  }, [states, filter]);
+    return all.filter((app) => (!filter || filter(app)) && (!test || test(app)));
+  }, [states, filter, test]);
 
   const ranked = useMemo(
-    () => (query.trim().length === 0 ? defaultOrder(apps, recentKeys, limit) : rankApps(apps, query, { limit })),
-    [apps, query, recentKeys, limit],
+    () => (text === "" ? defaultOrder(apps, [...pins, ...recentKeys], limit) : rankApps(apps, text, { limit })),
+    [apps, text, pins, recentKeys, limit],
   );
 
   const grouped = useMemo(() => {
@@ -91,6 +96,7 @@ export function ApplicationListView({
     return map;
   }, [ranked]);
 
+  const total = states.reduce((sum, state) => sum + state.apps.length, 0);
   const showInstance = states.length > 1;
   const searching = query.trim().length > 0;
 
@@ -117,14 +123,15 @@ export function ApplicationListView({
       isLoading={loading}
       filtering={false}
       throttle={false}
-      searchBarPlaceholder="Search applications by name, project, namespace or ApplicationSet"
+      searchBarPlaceholder="Search applications, or try is:degraded or project:name"
       onSearchTextChange={setQuery}
+      onSelectionChange={(id) => setSelected(id ?? undefined)}
       navigationTitle={navigationTitle}
       searchBarAccessory={searchBarAccessory}
     >
       <List.EmptyView
         icon={Icon.MagnifyingGlass}
-        title={emptyTitle ?? (apps.length === 0 ? "No applications cached yet" : `Nothing matches "${query.trim()}"`)}
+        title={emptyTitle ?? (total === 0 ? "No applications cached yet" : "Nothing matches")}
         description="Refresh to query the instances again."
         actions={
           <ActionPanel>
@@ -135,6 +142,8 @@ export function ApplicationListView({
 
       {states.map((state) => {
         const rows = grouped.get(state.instance.id) ?? [];
+        // Ranked by name there may be more than the list shows, and those weren't seen, so not included.
+        const listed = text === "" ? apps.filter((app) => app.instanceId === state.instance.id) : rows;
         if (rows.length === 0 && !state.error) {
           return null;
         }
@@ -156,6 +165,10 @@ export function ApplicationListView({
                   app={app}
                   instance={instance}
                   showInstance={showInstance}
+                  selected={selected === appKey(app)}
+                  pinned={pins.includes(appKey(app))}
+                  onTogglePin={togglePin}
+                  listed={listed}
                   onRefresh={onRefresh}
                 />
               );

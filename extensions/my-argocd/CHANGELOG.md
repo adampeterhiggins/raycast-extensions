@@ -1,3 +1,14 @@
+## [Resource tree, logs and changes] - 2026-12-25
+
+- An application opens as its live resource tree, with what its resources created under them, instead of a
+  flat list. It can be searched and filtered, and keeps itself up to date.
+- Logs, events, live manifests, and manifests from git.
+- Restart, scale and the server's other actions, delete, sync of one resource, rollback, stopping a sync, and
+  turning auto-sync on and off. Each asks first.
+- Sync or refresh several applications together.
+- The application list can be filtered by state and project, from the menu or in the search box, and
+  applications can be pinned.
+
 ## [My Argo CD] - 2026-12-25
 
 A fork of the Raycast Store's ArgoCD extension.

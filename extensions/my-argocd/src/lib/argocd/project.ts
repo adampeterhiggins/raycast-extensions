@@ -10,6 +10,7 @@
 import { isAttentionWorthy, parseHealth, parseOperationPhase, parseSync } from "../model/status";
 import { DiffTooLargeError, countChanges, diffLines, renderUnified, toHunks } from "../diff/lineDiff";
 import { renderManifest } from "../diff/manifest";
+import { asArray, asBool, asDict, asNumber, asString, asStringArray, dig, type Dict } from "./json";
 import type {
   AppCondition,
   AppDetail,
@@ -25,32 +26,6 @@ import type {
 
 /** ArgoCD omits metadata.namespace for applications living in the control-plane namespace. */
 const DEFAULT_APP_NAMESPACE = "argocd";
-
-type Dict = Record<string, unknown>;
-
-function asDict(value: unknown): Dict | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Dict) : undefined;
-}
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function dig(root: unknown, ...path: string[]): unknown {
-  let current: unknown = root;
-  for (const key of path) {
-    const dict = asDict(current);
-    if (!dict) {
-      return undefined;
-    }
-    current = dict[key];
-  }
-  return current;
-}
 
 export function buildHaystack(parts: (string | undefined)[]): string {
   return parts
@@ -120,6 +95,7 @@ export function projectSummary(raw: unknown, instanceId: string): AppSummary | u
     targetRevision: asString(source?.targetRevision),
     revision: asString(dig(status, "sync", "revision")),
     appSetName,
+    autoSync: projectSyncPolicy(spec).automated,
     haystack: buildHaystack([name, project, namespace, destinationNamespace, repoUrl, path, appSetName]),
   };
 }
@@ -157,18 +133,6 @@ function projectSyncResources(status: Dict | undefined): SyncResultResource[] {
     });
   }
   return resources;
-}
-
-function asBool(value: unknown): boolean {
-  return value === true;
-}
-
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function asStringArray(value: unknown): string[] {
-  return asArray(value).filter((item): item is string => typeof item === "string");
 }
 
 /**
@@ -258,18 +222,22 @@ export function projectSyncPolicy(spec: unknown): SyncPolicy {
   };
 }
 
-/** Newest first, capped: ArgoCD keeps a long history and only the recent end is useful. */
-export function projectHistory(status: unknown, limit = 5): HistoryEntry[] {
+/** Newest first. ArgoCD keeps ten by default, and every one of them can be rolled back to. */
+export function projectHistory(status: unknown): HistoryEntry[] {
   const entries = asArray(asDict(status)?.history);
   const projected: HistoryEntry[] = [];
-  for (const entry of [...entries].reverse().slice(0, limit)) {
+  for (const entry of [...entries].reverse()) {
     const record = asDict(entry);
     if (!record) {
       continue;
     }
     const initiatedBy = asDict(record.initiatedBy);
     projected.push({
-      revision: asString(record.revision),
+      // Protobuf JSON leaves out a zero, so the first deployment has no id at all.
+      id: asNumber(record.id) ?? 0,
+      revision: asString(record.revision) ?? asStringArray(record.revisions)[0],
+      targetRevision: asString(primarySource(record)?.targetRevision),
+      repoUrl: asString(primarySource(record)?.repoURL),
       deployedAt: asString(record.deployedAt),
       deployStartedAt: asString(record.deployStartedAt),
       initiatedBy: asBool(initiatedBy?.automated) ? "automated" : asString(initiatedBy?.username),
@@ -336,6 +304,18 @@ export function projectResourceDiff(raw: unknown): ResourceDiff | undefined {
     }
     throw error;
   }
+}
+
+/** Both sides of one resource, for reading rather than diffing. */
+export function projectStates(raw: unknown): { live: unknown; desired: unknown } {
+  const parse = (value: unknown): unknown => {
+    try {
+      return JSON.parse(asString(value) ?? "null") ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return { live: parse(dig(raw, "liveState")), desired: parse(dig(raw, "targetState")) };
 }
 
 export function projectRevisionMetadata(raw: unknown): RevisionMetadata {

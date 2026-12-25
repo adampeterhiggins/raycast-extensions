@@ -39,6 +39,8 @@ export interface SyncRequest {
   strategy?: SyncStrategy;
   syncOptions?: { items: string[] };
   retryStrategy?: RetryStrategy;
+  /** Limits the sync to these. Hooks don't run, and it isn't added to the history. */
+  resources?: { group: string; kind: string; namespace: string; name: string }[];
 }
 
 export const DEFAULT_SYNC_FORM: SyncFormValues = {

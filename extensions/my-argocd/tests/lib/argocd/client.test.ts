@@ -316,3 +316,72 @@ describe("production", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("changing things", () => {
+  const APP = { name: "app-one", namespace: "argocd" };
+  const POD = { group: "", version: "v1", kind: "Pod", namespace: "shop", name: "api-1" };
+  const APP_BODY = { metadata: { name: "app-one", namespace: "argocd" }, spec: { project: "team-a" } };
+  const AUTOMATED = { ...APP_BODY, spec: { project: "team-a", syncPolicy: { automated: {} } } };
+
+  const CHANGES: [string, (client: ArgoClient) => Promise<unknown>][] = [
+    ["sync", (client) => client.sync("app-one", "argocd", {})],
+    ["terminate", (client) => client.terminateOperation(APP)],
+    ["roll back", (client) => client.rollback(APP, 3)],
+    ["change auto-sync", (client) => client.setAutoSync(APP, { enabled: true })],
+    ["run an action", (client) => client.runAction(APP, POD, "restart")],
+    ["delete", (client) => client.deleteResource(APP, POD)],
+  ];
+
+  it.each(CHANGES)("won't %s on a read-only instance, and sends nothing", async (_, change) => {
+    const { calls, fetchStub } = recorder(() => json({}));
+    const client = new ArgoClient(instance({ allowWrite: false }), deps(fetchStub));
+    await expect(change(client)).rejects.toBeInstanceOf(ReadOnlyInstanceError);
+    expect(calls).toEqual([]);
+  });
+
+  it.each(CHANGES)("sends a content type to %s, which the server refuses to do without", async (_, change) => {
+    const { calls, fetchStub } = recorder(() => json(APP_BODY));
+    await change(new ArgoClient(instance({ allowWrite: true }), deps(fetchStub)));
+    expect(new Headers(calls[0]?.init.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("removes the automated block on a server that doesn't know how to disable it", async () => {
+    const answers = [AUTOMATED, APP_BODY];
+    const { calls, fetchStub } = recorder(() => json(answers.shift()));
+    const client = new ArgoClient(instance({ allowWrite: true }), deps(fetchStub));
+    const detail = await client.setAutoSync(APP, { enabled: false });
+    expect(calls.map(({ init }) => JSON.parse(JSON.parse(String(init.body)).patch).spec.syncPolicy.automated)).toEqual([
+      { enabled: false },
+      null,
+    ]);
+    expect(detail.syncPolicy.automated).toBe(false);
+  });
+
+  it("falls back to the older action endpoint, but not when that would lose a value", async () => {
+    const { calls, fetchStub } = recorder(() => json({}, calls.length === 1 ? 404 : 200));
+    const client = new ArgoClient(instance({ allowWrite: true }), deps(fetchStub));
+    await client.runAction(APP, POD, "restart");
+    expect(calls.map(({ url }) => url.pathname)).toEqual([
+      "/api/v1/applications/app-one/resource/actions/v2",
+      "/api/v1/applications/app-one/resource/actions",
+    ]);
+    expect(calls[1]?.init.body).toBe('"restart"');
+
+    calls.length = 0;
+    await expect(client.runAction(APP, POD, "scale", { replicas: "2" })).rejects.toBeInstanceOf(NotFoundError);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("getLogs", () => {
+  const REQUEST = { group: "", kind: "Pod", namespace: "shop", name: "api-1", tailLines: 10 };
+
+  it("fails with what the server said when a container has no logs", async () => {
+    const line = { result: { content: "previous container not found", timeStampStr: "0001-01-01T00:00:00Z" } };
+    const { fetchStub } = recorder(() => json(line));
+    const client = new ArgoClient(instance(), deps(fetchStub));
+    await expect(client.getLogs({ name: "app-one", namespace: "argocd" }, REQUEST)).rejects.toThrow(
+      "previous container not found",
+    );
+  });
+});
