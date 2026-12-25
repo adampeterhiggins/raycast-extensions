@@ -99,9 +99,13 @@ raycast://extensions/pixibixi/my-argocd/manage-instances?context=<URL-encoded JS
 
 ## ⚡ A hotkey for each instance
 
-In **Manage Instances**, choose **Create Quicklink for Instance**. The quicklink opens Search
-Applications on that instance alone. In Raycast's settings, find it under Quicklinks and give it a
-hotkey or an alias.
+**Argo CD: Dev**, **Prod**, **Canary** and **Preprod** each search only the instances marked with that
+environment. In Raycast's settings, find them under this extension and give them a hotkey or an alias.
+Preprod is off until you turn it on there.
+
+For two instances in the same environment, choose **Create Quicklink for Instance** in **Manage
+Instances**, and give the quicklink a hotkey under Quicklinks. Raycast only lets a quicklink use its own
+built-in icons, so it won't have the Argo CD one.
 
 ## 🔐 Authentication
 

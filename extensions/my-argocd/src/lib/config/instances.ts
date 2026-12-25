@@ -236,6 +236,11 @@ export function findInstance(instances: ArgoInstance[], reference: InstanceRefer
   );
 }
 
+/** The instances an environment's own command searches. */
+export function instancesIn(instances: ArgoInstance[], env: Environment): ArgoInstance[] {
+  return instances.filter((candidate) => candidate.enabled && candidate.env === env);
+}
+
 export function removeInstance(instances: ArgoInstance[], id: string): ArgoInstance[] {
   return instances.filter((candidate) => candidate.id !== id);
 }

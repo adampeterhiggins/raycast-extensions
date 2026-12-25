@@ -7,7 +7,8 @@ A fork of the Raycast Store's ArgoCD extension.
 - Sync is available on production instances, behind the same confirmation. It can be turned off per instance.
 - Signing in through the bundled Dex no longer ends the `argocd` CLI's session, unless you choose to renew
   in the background.
-- Each instance can have its own quicklink, and so its own hotkey.
+- Each environment has its own search command, and each instance can have its own quicklink, so both can have
+  a hotkey.
 - Several instances can be added from a link, after a confirmation.
 - An instance that needs signing in to, or can't be reached, has its own row instead of only a subtitle.
 - Added a canary environment. Removed the mode that used the `argocd` CLI's session.
