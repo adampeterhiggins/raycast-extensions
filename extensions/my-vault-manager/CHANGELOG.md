@@ -1,5 +1,9 @@
 # Vault Changelog
 
+## [Kubernetes Port Forward] - 2026-12-25
+
+- Vaults that are only reachable inside a Kubernetes cluster can be opened with the new "Kubernetes Port Forward" connection. The port forward starts when it's needed and stops after 30 minutes without use, or with "Disconnect Port Forward".
+
 ## [Multiple Vault instances] - 2026-10-26
 
 - Vault instances are configured inside the extension instead of in command preferences, and you can switch between them with `⌘⇧V`.

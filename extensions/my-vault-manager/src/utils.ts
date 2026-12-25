@@ -17,12 +17,14 @@ import {
   VaultVersion,
 } from "./interfaces";
 import got from "got";
-import { Cache, LocalStorage, open, showToast, Toast } from "@raycast/api";
+import { Cache, environment, LocalStorage, open, showToast, Toast } from "@raycast/api";
 import * as oauthService from "./oauth.service";
 import { homedir } from "os";
 import fs from "fs";
+import path from "path";
 import hdate from "human-date";
-import { favoritesStorageKey, getActiveVault, vaultCacheKey, VaultInstance } from "./vaults";
+import { activePortForward, favoritesStorageKey, getActiveVault, vaultCacheKey, VaultInstance } from "./vaults";
+import { ensurePortForward, isPortForwardRunning, stopPortForward } from "./port-forward";
 
 const NO_NAMESPACE = "<EMPTY>";
 
@@ -56,8 +58,35 @@ export function duration(date: string) {
   return hdate.relativeTime(date);
 }
 
-export function getVaultUrl(): string {
-  return getActiveVault().url;
+function portForwardDir(vault: VaultInstance): string {
+  return path.join(environment.supportPath, "port-forwards", vault.id);
+}
+
+// The address to send requests to, after starting the vault's port forward if it needs one
+export async function getVaultUrl(): Promise<string> {
+  const vault = getActiveVault();
+  const portForward = activePortForward(vault);
+  if (!portForward) {
+    return vault.url;
+  }
+  let toast: Toast | undefined;
+  try {
+    return await ensurePortForward(portForwardDir(vault), portForward, async () => {
+      toast = await showToast({ style: Toast.Style.Animated, title: `Connecting to ${vault.name}` });
+    });
+  } finally {
+    await toast?.hide();
+  }
+}
+
+export async function isVaultConnected(vault: VaultInstance): Promise<boolean> {
+  return activePortForward(vault) !== undefined && (await isPortForwardRunning(portForwardDir(vault)));
+}
+
+export async function disconnectVault(vault: VaultInstance): Promise<void> {
+  if (vault.portForward) {
+    await stopPortForward(portForwardDir(vault));
+  }
 }
 
 export function getVaultNamespaceConfiguration(): string | null | undefined {
@@ -184,7 +213,7 @@ export async function getVaultClient(): Promise<NodeVault.client> {
   // return node vault client
   return NodeVault({
     apiVersion: "v1",
-    endpoint: getVaultUrl(),
+    endpoint: await getVaultUrl(),
     namespace: getVaultNamespace(),
     token: token,
     noCustomHTTPVerbs: true,
@@ -436,7 +465,7 @@ export async function callGetSysMounts(): Promise<VaultMount[]> {
 export async function callLoginWithLdap(): Promise<VaultLoginResponse> {
   const { ldap, password } = getActiveVault();
   return got
-    .post(`${getVaultUrl()}/v1/auth/ldap/login/${ldap}`, {
+    .post(`${await getVaultUrl()}/v1/auth/ldap/login/${ldap}`, {
       json: { password },
       headers: {
         "Content-Type": "application/json",
@@ -449,7 +478,7 @@ export async function callLoginWithLdap(): Promise<VaultLoginResponse> {
 
 export async function callOidcAuthUrl(redirectUri: string): Promise<VaultAuthUrlResponse> {
   return got
-    .post(`${getVaultUrl()}/v1/auth/oidc/oidc/auth_url`, {
+    .post(`${await getVaultUrl()}/v1/auth/oidc/oidc/auth_url`, {
       json: { redirect_uri: redirectUri },
       headers: {
         "Content-Type": "application/json",
@@ -462,7 +491,7 @@ export async function callOidcAuthUrl(redirectUri: string): Promise<VaultAuthUrl
 
 export async function callLoginWthOidc(code: string, state: string): Promise<VaultLoginResponse> {
   return got
-    .get(`${getVaultUrl()}/v1/auth/oidc/oidc/callback?code=${code}&state=${state}`, {
+    .get(`${await getVaultUrl()}/v1/auth/oidc/oidc/callback?code=${code}&state=${state}`, {
       headers: {
         "X-Vault-Namespace": getVaultNamespace(),
       },
@@ -474,7 +503,7 @@ export async function callLoginWthOidc(code: string, state: string): Promise<Vau
 // Extends a token that hasn't expired yet by the role's TTL, up to its max TTL
 export async function callRenewSelf(token: string): Promise<VaultLoginResponse> {
   return got
-    .post(`${getVaultUrl()}/v1/auth/token/renew-self`, {
+    .post(`${await getVaultUrl()}/v1/auth/token/renew-self`, {
       json: {},
       headers: {
         "X-Vault-Token": token,

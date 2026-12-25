@@ -16,6 +16,12 @@
 | enableWrite        | No                           | Default: true - used to show write actions                        |
 | enableDelete       | No                           | Default: false - used to show delete actions                      |
 
+## Kubernetes port forward
+
+For a vault that is only reachable inside a Kubernetes cluster, set its connection to "Kubernetes Port Forward" and enter
+its service, namespace and port. The extension runs `kubectl port-forward` when you open the vault, on a free local port,
+and stops it after 30 minutes without use. This needs `kubectl` and a login for the cluster.
+
 ## Vault command
 
 - Login with token or ldap/password and auto-renewal of token

@@ -1,4 +1,15 @@
-import { Action, ActionPanel, Icon, useNavigation, Clipboard, showHUD } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  closeMainWindow,
+  Icon,
+  open,
+  useNavigation,
+  Clipboard,
+  showHUD,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import {
   getFavoriteNamespaces,
   getUserToken,
@@ -139,11 +150,18 @@ export function OpenVault(props: { path?: string }) {
     path += "/" + props.path;
   }
   return (
-    <Action.OpenInBrowser
+    <Action
       icon={Icon.Globe}
       title="Open in Vault UI"
       shortcut={{ modifiers: ["cmd"], key: "o" }}
-      url={`${getVaultUrl()}/ui/vault/secrets${path}?namespace=${getVaultNamespace()}`}
+      onAction={async () => {
+        try {
+          await open(`${await getVaultUrl()}/ui/vault/secrets${path}?namespace=${getVaultNamespace()}`);
+          await closeMainWindow();
+        } catch (error) {
+          await showToast({ style: Toast.Style.Failure, title: "Could not open Vault", message: String(error) });
+        }
+      }}
     />
   );
 }

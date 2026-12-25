@@ -1,13 +1,19 @@
 import { Color, Icon, LocalStorage } from "@raycast/api";
 import { randomUUID } from "crypto";
+import { describePortForward, parsePortForward, PortForward } from "./port-forward";
 
 export type LoginMethod = "oidc" | "ldap" | "token";
+export type ConnectionMethod = "direct" | "port-forward";
 
 export interface VaultInstance {
   id: string;
   name: string;
   color: VaultColor;
+  // Empty for a vault that can only be reached through a port forward
   url: string;
+  connection?: ConnectionMethod;
+  // Kept when connection is direct, so switching back doesn't need the details again
+  portForward?: PortForward;
   secretEngine: string;
   loginMethod: LoginMethod;
   ldap?: string;
@@ -106,6 +112,15 @@ export function vaultCacheKey(vaultId: string, baseKey: string): string {
   return `vault:${vaultId}:${baseKey}`;
 }
 
+export function activePortForward(vault: VaultInstance): PortForward | undefined {
+  return vault.connection === "port-forward" ? vault.portForward : undefined;
+}
+
+export function vaultAddress(vault: VaultInstance): string {
+  const portForward = activePortForward(vault);
+  return portForward ? describePortForward(portForward) : vault.url;
+}
+
 export function vaultIcon(vault: VaultInstance) {
   return { source: Icon.CircleFilled, tintColor: VAULT_COLORS[vault.color] };
 }
@@ -132,11 +147,14 @@ export async function importVaults(input: unknown): Promise<VaultInstance[]> {
   for (const vault of input) {
     const url = vault.url.replace(/\/$/, "");
     const match = existing.find((candidate) => candidate.url === url);
+    const portForward = vault.portForward ? parsePortForward(vault.portForward) : match?.portForward;
     imported.push(
       await saveVault({
         ...match,
         name: vault.name.trim(),
         url,
+        connection: vault.portForward ? "port-forward" : match?.connection,
+        portForward,
         color: vault.color && vault.color in VAULT_COLORS ? vault.color : match?.color ?? "blue",
         secretEngine: vault.secretEngine ?? match?.secretEngine ?? "secret",
         loginMethod: vault.loginMethod ?? match?.loginMethod ?? "oidc",
