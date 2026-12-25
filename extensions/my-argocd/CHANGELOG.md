@@ -1,3 +1,10 @@
+## [Clearer lists and filters] - 2026-12-25
+
+- An application shows one line for each resource, with its pods counted, instead of every ReplicaSet and pod.
+  Opening a Deployment shows its pods, and what there is to look at and do.
+- The menu next to the search box is a filter, with counts. Filters can be combined and cleared.
+- The application list only marks what isn't healthy and synced.
+
 ## [Resource tree, logs and changes] - 2026-12-25
 
 - An application opens as its live resource tree, with what its resources created under them, instead of a

@@ -27,13 +27,39 @@ interface Props {
   showOverview?: boolean;
 }
 
-export function AppActions({ app, instance, onChanged, refreshKeys = true, showOverview = true }: Props) {
+/** The few worth having while looking at one resource. The application's own row has the rest. */
+export function EssentialAppActions({ app, instance, onChanged }: Pick<Props, "app" | "instance" | "onChanged">) {
+  const { push } = useNavigation();
+  const { sync, refresh } = useAppChanges({ app, instance, onChanged });
+  return (
+    <ActionPanel.Section title={`Application ${app.name}`}>
+      {instance.allowWrite ? (
+        <Action
+          title="Sync Application"
+          icon={Icon.Repeat}
+          shortcut={Keyboard.Shortcut.Common.Save}
+          onAction={() => void sync()}
+        />
+      ) : null}
+      <Action
+        title="Show Overview"
+        icon={Icon.Info}
+        shortcut={{ modifiers: ["cmd"], key: "i" }}
+        onAction={() => push(<ApplicationDetail app={app} instance={instance} onRefresh={onChanged} />)}
+      />
+      <Action
+        title="Refresh Application"
+        icon={Icon.ArrowClockwise}
+        shortcut={Keyboard.Shortcut.Common.Refresh}
+        onAction={() => void refresh("normal")}
+      />
+    </ActionPanel.Section>
+  );
+}
+
+function useAppChanges({ app, instance, onChanged }: Pick<Props, "app" | "instance" | "onChanged">) {
   const { push } = useNavigation();
   const client = makeClient(instance);
-  const running = app.phase === "Running" || app.phase === "Terminating";
-  const policy = "syncPolicy" in app ? app.syncPolicy : undefined;
-  const commit = commitUrl(app.repoUrl, app.revision);
-  const source = sourceUrl(app.repoUrl, app.path, app.targetRevision);
 
   async function sync() {
     const confirmed = await confirmChange(instance, {
@@ -60,6 +86,19 @@ export function AppActions({ app, instance, onChanged, refreshKeys = true, showO
       onChanged();
     }
   }
+
+  return { sync, refresh };
+}
+
+export function AppActions({ app, instance, onChanged, refreshKeys = true, showOverview = true }: Props) {
+  const { push } = useNavigation();
+  const client = makeClient(instance);
+  const running = app.phase === "Running" || app.phase === "Terminating";
+  const policy = "syncPolicy" in app ? app.syncPolicy : undefined;
+  const commit = commitUrl(app.repoUrl, app.revision);
+  const source = sourceUrl(app.repoUrl, app.path, app.targetRevision);
+
+  const { sync, refresh } = useAppChanges({ app, instance, onChanged });
 
   async function terminate() {
     const confirmed = await confirmChange(instance, {

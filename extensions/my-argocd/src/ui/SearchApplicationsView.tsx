@@ -7,7 +7,6 @@ import {
   type Environment,
   type InstanceReference,
 } from "../lib/config/instances";
-import { STATE_FILTERS, inProject, parseQuery, projectsOf } from "../lib/search/filter";
 import { InstanceForm } from "./InstanceForm";
 import { ApplicationListView } from "./ApplicationListView";
 import { openManageInstances } from "./launch";
@@ -20,7 +19,6 @@ import { useAutoLogin } from "./useAutoLogin";
 const ALL_SCOPE = "all";
 /** Every instance in the environment whose own command this is. */
 const ENV_SCOPE = "environment";
-const PROJECT_PREFIX = "project:";
 
 interface Props {
   /** Set by a quicklink, which opens one instance. */
@@ -34,8 +32,6 @@ export function SearchApplicationsView({ reference, env }: Props) {
   const [instances, setInstances] = useState<ArgoInstance[]>([]);
   const [recentKeys, setRecentKeys] = useState<string[]>([]);
   const [scope, setScope] = useState(ALL_SCOPE);
-  // On top of the scope, and never remembered: a filter left on from yesterday hides things.
-  const [narrow, setNarrow] = useState<string | undefined>(undefined);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -74,11 +70,20 @@ export function SearchApplicationsView({ reference, env }: Props) {
   const { states, loading, refresh } = useApplications(scoped);
   useAutoLogin(states, refresh);
   const { maxResults } = readPreferences();
-  const projects = useMemo(() => projectsOf(states.flatMap((state) => state.apps)), [states]);
-  const filter = useMemo(() => {
-    if (!narrow) return undefined;
-    return narrow.startsWith(PROJECT_PREFIX) ? inProject(narrow.slice(PROJECT_PREFIX.length)) : parseQuery(narrow).test;
-  }, [narrow]);
+
+  // An environment's own command only offers that environment, so its menu is free for filters.
+  const scopeChoices = useMemo(() => {
+    const offered = env ? inEnv : enabled;
+    if (offered.length < 2) {
+      return [];
+    }
+    return [
+      env
+        ? { value: ENV_SCOPE, title: `All ${env} instances`, icon: Icon.Globe }
+        : { value: ALL_SCOPE, title: "All instances", icon: Icon.Globe },
+      ...offered.map((instance) => ({ value: instance.id, title: instance.name, icon: Icon.HardDrive })),
+    ];
+  }, [env, inEnv, enabled]);
 
   const login = useCallback(
     async (instance: ArgoInstance) => {
@@ -151,48 +156,19 @@ export function SearchApplicationsView({ reference, env }: Props) {
       recentKeys={recentKeys}
       onRefresh={refresh}
       onLogin={(instance) => void login(instance)}
-      filter={filter}
-      searchBarAccessory={
-        <List.Dropdown
-          tooltip="Which applications to show"
-          value={narrow ?? scope}
-          onChange={(value) => {
-            if (value.startsWith("is:") || value.startsWith(PROJECT_PREFIX)) {
-              setNarrow(value);
-              return;
+      scope={
+        scopeChoices.length === 0
+          ? undefined
+          : {
+              value: scope,
+              choices: scopeChoices,
+              onChange: (value) => {
+                setScope(value);
+                if (!env) {
+                  void saveScope(value);
+                }
+              },
             }
-            setNarrow(undefined);
-            setScope(value);
-            if (value !== ENV_SCOPE) {
-              void saveScope(value);
-            }
-          }}
-        >
-          <List.Dropdown.Section title="Instance">
-            {env && (scope === ENV_SCOPE || inEnv.length > 1) ? (
-              <List.Dropdown.Item value={ENV_SCOPE} title={`All ${env} instances`} icon={Icon.Globe} />
-            ) : null}
-            <List.Dropdown.Item value={ALL_SCOPE} title="All instances" icon={Icon.Globe} />
-            {enabled.map((instance) => (
-              <List.Dropdown.Item key={instance.id} value={instance.id} title={instance.name} icon={Icon.HardDrive} />
-            ))}
-          </List.Dropdown.Section>
-          <List.Dropdown.Section title="State">
-            {STATE_FILTERS.map(({ value, title }) => (
-              <List.Dropdown.Item key={value} value={value} title={title} icon={Icon.Filter} />
-            ))}
-          </List.Dropdown.Section>
-          <List.Dropdown.Section title="Project">
-            {projects.map((project) => (
-              <List.Dropdown.Item
-                key={project}
-                value={`${PROJECT_PREFIX}${project}`}
-                title={project}
-                icon={Icon.Folder}
-              />
-            ))}
-          </List.Dropdown.Section>
-        </List.Dropdown>
       }
     />
   );

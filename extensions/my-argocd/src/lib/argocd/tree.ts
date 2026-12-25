@@ -2,8 +2,9 @@
  * The resource tree: everything an application owns, including what its own resources created.
  *
  * `status.resources` stops at what is in git, so a Deployment is there but its pods are not. The
- * resource-tree endpoint has both, linked by parent. This turns that into the rows a list can
- * show: a parent, then its children under it.
+ * resource-tree endpoint has both, linked by parent. Drawn whole, a Deployment takes a line for
+ * itself, its ReplicaSet and each pod, all with nearly the same name. So this sums each one up in
+ * one line, and keeps the parts for the screen it opens.
  */
 
 import { parseHealth, isAttentionWorthy, type HealthStatus } from "../model/status";
@@ -24,15 +25,27 @@ export interface ResourceNode extends ResourceRef {
   managed: ResourceStatus | undefined;
 }
 
-export interface TreeRow {
+export interface Match {
   node: ResourceNode;
-  depth: number;
   parent: ResourceNode | undefined;
 }
 
-export interface TreeSection {
+/** Something nothing else in the application created, with what became of it. */
+export interface ResourceSummary {
+  node: ResourceNode;
+  /** The pods and jobs under it and so on, newest first, without the ReplicaSets in between. */
+  parts: ResourceNode[];
+  /** Absent for something that doesn't run pods. */
+  pods: { ready: number; total: number } | undefined;
+  /** When it last rolled out, or for a CronJob last ran. */
+  updatedAt: string | undefined;
+  /** The most telling thing wrong with it or any of its parts, in a word or two. */
+  problem: string | undefined;
+}
+
+export interface SummarySection {
   title: string;
-  rows: TreeRow[];
+  items: ResourceSummary[];
 }
 
 export function refKey(ref: Pick<ResourceRef, "group" | "kind" | "namespace" | "name">): string {
@@ -124,55 +137,43 @@ export function nodeNeedsAttention(node: ResourceNode): boolean {
   );
 }
 
-/** Kinds Kubernetes makes for its own bookkeeping, that nobody opens an application to see. */
-const BOOKKEEPING = new Set(["ControllerRevision", "Endpoints", "EndpointSlice"]);
-
 /**
- * True for what the default view leaves out: bookkeeping, and the ReplicaSets a Deployment keeps
- * for rolling back, which hold no pods. Never something in git, and never something unhealthy.
+ * Kinds that only stand between others or keep Kubernetes' own books. The kind filter still finds
+ * them, and they show anyway when something is wrong with one that nothing else explains.
  */
-function isBackground(node: ResourceNode, hasChildren: boolean): boolean {
-  if (node.managed || nodeNeedsAttention(node)) {
-    return false;
+const SCAFFOLDING = new Set(["ReplicaSet", "ControllerRevision", "Endpoints", "EndpointSlice"]);
+
+/** What people open an application for comes first. A kind that isn't here goes last. */
+const KIND_ORDER: readonly string[] = [
+  ...["Application", "ApplicationSet"],
+  ...["Deployment", "StatefulSet", "DaemonSet", "Rollout", "CronJob", "Job", "ReplicaSet", "Pod"],
+  ...["Ingress", "HTTPRoute", "GRPCRoute", "Gateway", "VirtualService", "Service", "Endpoints", "EndpointSlice"],
+  ...["HorizontalPodAutoscaler", "ScaledObject", "ScaledJob", "PodDisruptionBudget"],
+  ...["ConfigMap", "Secret", "ExternalSecret", "SealedSecret", "SecretStore"],
+  ...["PersistentVolumeClaim", "PersistentVolume", "StorageClass"],
+  ...["ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"],
+];
+
+export function pluralKind(kind: string): string {
+  if (/(s|x|ch|sh)$/.test(kind)) {
+    return kind === "Endpoints" ? kind : `${kind}es`;
   }
-  return BOOKKEEPING.has(node.kind) || (node.kind === "ReplicaSet" && node.parentUids.length > 0 && !hasChildren);
+  return /[^aeiou]y$/.test(kind) ? `${kind.slice(0, -1)}ies` : `${kind}s`;
 }
 
-const SECTIONS: readonly (readonly [title: string, kinds: readonly string[]])[] = [
-  ["Applications", ["Application", "ApplicationSet"]],
-  [
-    "Workloads",
-    [
-      "Deployment",
-      "StatefulSet",
-      "DaemonSet",
-      "Rollout",
-      "CronJob",
-      "Job",
-      "ReplicaSet",
-      "Pod",
-      "HorizontalPodAutoscaler",
-      "ScaledObject",
-      "ScaledJob",
-      "PodDisruptionBudget",
-    ],
-  ],
-  [
-    "Networking",
-    ["Ingress", "HTTPRoute", "GRPCRoute", "Gateway", "VirtualService", "Service", "Endpoints", "EndpointSlice"],
-  ],
-  ["Configuration", ["ConfigMap", "Secret", "ExternalSecret", "SealedSecret", "SecretStore"]],
-  ["Storage", ["PersistentVolumeClaim", "PersistentVolume", "StorageClass"]],
-  ["Access", ["ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"]],
-];
-const OTHER = "Other";
-
-export function sectionOf(kind: string): string {
-  return SECTIONS.find(([, kinds]) => kinds.includes(kind))?.[0] ?? OTHER;
+/** Under a heading for each kind, so that no row has to say its own. */
+export function groupByKind<T extends { node: ResourceNode }>(items: readonly T[]): { title: string; items: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    groups.set(item.node.kind, [...(groups.get(item.node.kind) ?? []), item]);
+  }
+  return [...groups]
+    .sort(([a], [b]) => kindOrder(a) - kindOrder(b) || a.localeCompare(b))
+    .map(([kind, group]) => ({ title: pluralKind(kind), items: group }));
 }
 
 function kindOrder(kind: string): number {
-  const index = SECTIONS.flatMap(([, kinds]) => kinds).indexOf(kind);
+  const index = KIND_ORDER.indexOf(kind);
   return index === -1 ? Number.MAX_SAFE_INTEGER : index;
 }
 
@@ -185,13 +186,56 @@ function byAge(a: ResourceNode, b: ResourceNode): number {
   return a.kind.localeCompare(b.kind) || (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || byKindThenName(a, b);
 }
 
-export interface Tree {
-  sections: TreeSection[];
-  /** How many resources the default view leaves out. */
-  hidden: number;
+/** A finished pod is not a missing one. */
+function isFinished(pod: ResourceNode): boolean {
+  return pod.info["Status Reason"] === "Completed" || pod.info["Status Reason"] === "Succeeded";
 }
 
-export function buildTree(nodes: ResourceNode[], showAll = false): Tree {
+function isReady(pod: ResourceNode): boolean {
+  const [ready, total] = (pod.info.Containers ?? "").split("/");
+  return ready !== undefined && ready !== "0" && ready === total;
+}
+
+const RUNS_PODS = new Set(["Deployment", "StatefulSet", "DaemonSet", "Rollout", "ReplicaSet"]);
+
+/** Says what a problem is in the words Kubernetes uses, when it has any. */
+export function problemOf(node: ResourceNode): string | undefined {
+  if (!nodeNeedsAttention(node)) {
+    return undefined;
+  }
+  if (node.health === "Degraded" || node.health === "Missing") {
+    return node.info["Status Reason"] ?? node.health;
+  }
+  return node.managed?.requiresPruning ? "Not in git" : "Out of sync";
+}
+
+function summarize(node: ResourceNode, below: ResourceNode[]): ResourceSummary {
+  // A CronJob keeps its last few runs. An old failure isn't news once a later run has finished.
+  const [lastRun] = below.filter(({ kind }) => kind === "Job").sort(byAge);
+  const current =
+    node.kind === "CronJob" && lastRun
+      ? below.filter((part) => part === lastRun || part.parentUids.includes(lastRun.uid ?? ""))
+      : below;
+  const pods = current.filter((part) => part.kind === "Pod" && !isFinished(part));
+  const [lastRollout] = below.filter(({ kind }) => kind === "ReplicaSet").sort(byAge);
+  // A pod says why. What owns it only says that something is wrong.
+  const suspects = [...current].sort((a, b) => Number(b.kind === "Pod") - Number(a.kind === "Pod"));
+  return {
+    node,
+    parts: below.filter((part) => !SCAFFOLDING.has(part.kind)).sort(byAge),
+    pods: RUNS_PODS.has(node.kind) ? { ready: pods.filter(isReady).length, total: pods.length } : undefined,
+    updatedAt: (node.kind === "CronJob" ? lastRun : lastRollout)?.createdAt,
+    problem: suspects.map(problemOf).find((problem) => problem !== undefined) ?? problemOf(node),
+  };
+}
+
+export interface Overview {
+  /** Whatever has a problem. It isn't repeated in its section. */
+  attention: ResourceSummary[];
+  sections: SummarySection[];
+}
+
+export function buildOverview(nodes: ResourceNode[]): Overview {
   const byUid = new Map(nodes.filter((node) => node.uid).map((node) => [node.uid as string, node]));
   const children = new Map<string, ResourceNode[]>();
   const roots: ResourceNode[] = [];
@@ -205,50 +249,32 @@ export function buildTree(nodes: ResourceNode[], showAll = false): Tree {
   }
 
   const placed = new Set<ResourceNode>();
-  let hidden = 0;
-
-  function walk(node: ResourceNode, depth: number, parent: ResourceNode | undefined, out: TreeRow[]): void {
-    if (placed.has(node)) {
-      return;
-    }
+  function collect(node: ResourceNode, out: ResourceNode[]): ResourceNode[] {
     placed.add(node);
-    const own = (node.uid ? children.get(node.uid) : undefined) ?? [];
-    if (!showAll && isBackground(node, own.length > 0)) {
-      hidden += 1;
-      return;
+    for (const child of (node.uid ? children.get(node.uid) : undefined) ?? []) {
+      if (!placed.has(child)) {
+        out.push(child);
+        collect(child, out);
+      }
     }
-    out.push({ node, depth, parent });
-    for (const child of [...own].sort(byAge)) {
-      walk(child, depth + 1, node, out);
+    return out;
+  }
+
+  const summaries = roots.map((root) => summarize(root, collect(root, [])));
+  // Owners that point at each other would leave a loop with no root. Show it rather than lose it.
+  for (const node of nodes) {
+    if (!placed.has(node)) {
+      summaries.push(summarize(node, collect(node, [])));
     }
   }
 
-  const rows = new Map<string, TreeRow[]>();
-  const place = (node: ResourceNode) => {
-    const title = sectionOf(node.kind);
-    const out = rows.get(title) ?? [];
-    walk(node, 0, undefined, out);
-    rows.set(title, out);
+  const shown = summaries
+    .filter(({ node, problem }) => problem !== undefined || node.managed !== undefined || !SCAFFOLDING.has(node.kind))
+    .sort((a, b) => byKindThenName(a.node, b.node));
+  return {
+    attention: shown.filter(({ problem }) => problem !== undefined),
+    sections: groupByKind(shown.filter(({ problem }) => problem === undefined)),
   };
-  [...roots].sort(byKindThenName).forEach(place);
-  // Owners that point at each other would leave a loop with no root. Show it rather than lose it.
-  nodes.filter((node) => !placed.has(node) && !hasPlacedAncestor(node, byUid, placed)).forEach(place);
-
-  const sections = [...SECTIONS.map(([title]) => title), OTHER]
-    .map((title) => ({ title, rows: rows.get(title) ?? [] }))
-    .filter((section) => section.rows.length > 0);
-  return { sections, hidden };
-}
-
-function hasPlacedAncestor(
-  node: ResourceNode,
-  byUid: ReadonlyMap<string, ResourceNode>,
-  placed: ReadonlySet<ResourceNode>,
-): boolean {
-  return node.parentUids.some((uid) => {
-    const parent = byUid.get(uid);
-    return parent !== undefined && placed.has(parent);
-  });
 }
 
 /** What the filter menu offers: a state, or one kind. */
@@ -287,25 +313,46 @@ function matches(node: ResourceNode, terms: string[]): boolean {
 }
 
 /**
- * The matches as a flat list, each with its parent, because a match three levels down means little
- * without knowing what it belongs to. A filter searches everything, hidden resources included.
+ * The matches as a flat list, each with its parent, because a pod means little without knowing what
+ * it belongs to. The kinds in between only turn up when they are asked for by kind.
  */
-export function findResources(nodes: ResourceNode[], filter: ResourceFilter, query: string): TreeRow[] {
+export function findResources(nodes: ResourceNode[], filter: ResourceFilter, query: string): Match[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const byUid = new Map(nodes.filter((node) => node.uid).map((node) => [node.uid as string, node]));
   return nodes
-    .filter((node) => passes(node, filter) && matches(node, terms))
+    .filter(
+      (node) =>
+        passes(node, filter) &&
+        matches(node, terms) &&
+        (filter.startsWith("kind:") || !SCAFFOLDING.has(node.kind) || node.managed !== undefined),
+    )
     .sort(
       (a, b) =>
         Number(nodeNeedsAttention(b)) - Number(nodeNeedsAttention(a)) ||
         kindOrder(a.kind) - kindOrder(b.kind) ||
         byAge(a, b),
     )
-    .map((node) => ({
-      node,
-      depth: 0,
-      parent: node.parentUids.map((uid) => byUid.get(uid)).find((parent) => parent !== undefined),
-    }));
+    .map((node) => ({ node, parent: ownerOf(node, byUid) }));
+}
+
+/** The first owner worth naming: a pod's Deployment, not the ReplicaSet in between. */
+function ownerOf(node: ResourceNode, byUid: ReadonlyMap<string, ResourceNode>): ResourceNode | undefined {
+  let owner = node;
+  for (let steps = 0; steps < 5; steps++) {
+    const next = owner.parentUids.map((uid) => byUid.get(uid)).find((found) => found !== undefined);
+    if (!next) {
+      break;
+    }
+    owner = next;
+    if (!SCAFFOLDING.has(owner.kind)) {
+      break;
+    }
+  }
+  return owner === node ? undefined : owner;
+}
+
+export function countMatches(nodes: ResourceNode[], filter: ResourceFilter): number {
+  return findResources(nodes, filter, "").length;
 }
 
 /** The kinds present, most useful first, with how many of each. */

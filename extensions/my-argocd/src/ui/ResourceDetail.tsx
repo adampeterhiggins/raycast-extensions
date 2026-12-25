@@ -1,17 +1,17 @@
 /** One resource: how it's doing, what happened to it lately, and its live manifest. */
 
-import { Action, ActionPanel, Color, Detail, Icon, Keyboard } from "@raycast/api";
+import { Action, ActionPanel, Color, Detail, Icon } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import type { ResourceEvent } from "../lib/argocd/events";
 import type { ResourceNode } from "../lib/argocd/tree";
 import type { AppSummary } from "../lib/argocd/types";
 import { containersOf, toYaml, type ContainerSummary } from "../lib/argocd/workload";
 import type { ArgoInstance } from "../lib/config/instances";
-import { AppActions } from "./AppActions";
+import { EssentialAppActions } from "./AppActions";
 import { makeClient } from "./deps";
 import { longCodeBlock } from "./markdown";
 import { ResourceActions } from "./ResourceActions";
-import { healthIcon, humanAge, syncIcon } from "./statusVisuals";
+import { ageSince, healthIcon, syncIcon } from "./statusVisuals";
 
 interface Props {
   app: AppSummary;
@@ -36,9 +36,7 @@ function containerLine(container: ContainerSummary): string {
 }
 
 function eventLine(event: ResourceEvent): string {
-  const age = event.lastSeen
-    ? `, ${humanAge(Math.max(0, Math.round((Date.now() - Date.parse(event.lastSeen)) / 1000)))}`
-    : "";
+  const age = event.lastSeen ? `, ${ageSince(event.lastSeen)}` : "";
   const times = event.count > 1 ? ` ×${event.count}` : "";
   return `- ${event.warning ? "⚠️ " : ""}**${event.reason}**${times}${age}: ${event.message.replace(/\s+/g, " ")}`;
 }
@@ -139,14 +137,13 @@ export function ResourceDetail({ app, instance, node, parent, onChanged }: Props
             <Action
               title="Reload"
               icon={Icon.ArrowClockwise}
-              shortcut={Keyboard.Shortcut.Common.Refresh}
               onAction={() => {
                 void revalidate();
                 void reloadEvents();
               }}
             />
           </ActionPanel.Section>
-          <AppActions app={app} instance={instance} onChanged={onChanged} refreshKeys={false} />
+          <EssentialAppActions app={app} instance={instance} onChanged={onChanged} />
         </ActionPanel>
       }
     />

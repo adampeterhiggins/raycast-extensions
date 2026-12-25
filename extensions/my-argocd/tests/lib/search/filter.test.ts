@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AppSummary } from "../../../src/lib/argocd/types";
-import { STATE_FILTERS, inProject, parseQuery, projectsOf } from "../../../src/lib/search/filter";
+import { filterGroups, filterTitle, parseQuery, passesFilters, toggleFilter } from "../../../src/lib/search/filter";
 
 function app(name: string, more: Partial<AppSummary> = {}): AppSummary {
   return {
@@ -44,14 +44,34 @@ describe("parseQuery", () => {
   });
 });
 
-it("only offers states that mean something", () => {
-  for (const { value } of STATE_FILTERS) {
-    expect(parseQuery(value)).toMatchObject({ text: "", test: expect.any(Function) });
-  }
-  expect(found("is:manual")).toEqual(["behind"]);
-});
+describe("the filter menu", () => {
+  const groups = filterGroups(APPS);
+  const counts = Object.fromEntries(
+    groups.flatMap(({ choices }) => choices.map(({ value, count }) => [value, count] as const)),
+  );
 
-it("matches a project exactly when it was picked from the menu", () => {
-  expect(projectsOf(APPS)).toEqual(["web", "web-tools"]);
-  expect(APPS.filter(inProject("web")).map(({ name }) => name)).toEqual(["fine", "broken"]);
+  it("counts what each choice would leave", () => {
+    expect(counts).toMatchObject({ "is:attention": 2, "is:degraded": 1, "is:missing": 0, "is:manual": 1 });
+    for (const [value, count] of Object.entries(counts)) {
+      expect(APPS.filter((one) => passesFilters(one, [value]))).toHaveLength(count);
+    }
+  });
+
+  it("matches a project exactly, and leaves the group out when there is only one", () => {
+    expect(counts).toMatchObject({ "project:web": 2, "project:web-tools": 1, "namespace:shop": 2 });
+    expect(filterGroups([app("alone")]).map(({ title }) => title)).not.toContain("Project");
+  });
+
+  it("combines choices from different groups, and swaps within one", () => {
+    let chosen = toggleFilter(groups, [], "is:degraded");
+    chosen = toggleFilter(groups, chosen, "project:web");
+    expect(chosen).toEqual(["is:degraded", "project:web"]);
+    chosen = toggleFilter(groups, chosen, "is:healthy");
+    expect(chosen).toEqual(["project:web", "is:healthy"]);
+    expect(toggleFilter(groups, chosen, "is:healthy")).toEqual(["project:web"]);
+  });
+
+  it("names a choice", () => {
+    expect(["is:outofsync", "project:web"].map(filterTitle)).toEqual(["Out of sync", "web"]);
+  });
 });

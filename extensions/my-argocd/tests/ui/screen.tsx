@@ -30,7 +30,7 @@ export class Screen {
   }
 
   get rows(): string[] {
-    return this.all("List.Item").map((row) => String(row.props.title));
+    return this.all("List.Item").map((row) => String(row.props.title?.value ?? row.props.title));
   }
 
   get sections(): string[] {
@@ -42,7 +42,9 @@ export class Screen {
   }
 
   row(title: string): ReactTestInstance {
-    const row = this.all("List.Item").find((item) => String(item.props.title).includes(title));
+    const row = this.all("List.Item").find((item) =>
+      String(item.props.title?.value ?? item.props.title).includes(title),
+    );
     if (!row) {
       throw new Error(`No row "${title}" among: ${this.rows.join(", ")}`);
     }

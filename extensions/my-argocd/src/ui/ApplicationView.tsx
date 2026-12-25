@@ -1,31 +1,35 @@
 /**
- * An application's resources as a tree, the way the web UI draws it: a Deployment, then its
- * ReplicaSet and pods under it. Searching or filtering flattens it to what matches.
+ * An application, one line for each thing in it. A Deployment's line sums up its pods, and opens a
+ * screen that has them. Searching or filtering lists what matches, pods included.
  */
 
-import { Action, ActionPanel, Color, Icon, List, Keyboard, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Color, Icon, List, useNavigation } from "@raycast/api";
 import { useEffect, useMemo, useState } from "react";
 import {
-  buildTree,
+  buildOverview,
   countKinds,
+  countMatches,
   findResources,
-  nodeNeedsAttention,
+  groupByKind,
   refKey,
+  type Match,
   type ResourceFilter,
-  type TreeRow,
+  type ResourceSummary,
 } from "../lib/argocd/tree";
 import type { AppDetail, AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
 import { appKey } from "../lib/search/score";
-import { AppActions } from "./AppActions";
+import { AppActions, EssentialAppActions } from "./AppActions";
 import { ApplicationDetail } from "./ApplicationDetail";
 import { FailedInstanceItem } from "./FailedInstanceItem";
 import { loginToInstance } from "./loginToInstance";
 import { ResourceActions } from "./ResourceActions";
-import { healthIcon, kindIcon, phaseIcon, syncIcon } from "./statusVisuals";
+import { partAccessories, podWidth, summaryAccessories } from "./rows";
+import { ageSince, phaseIcon, statusDot } from "./statusVisuals";
 import { pushRecentKey } from "./storage";
 import { SyncStatus } from "./SyncStatus";
 import { useLiveApplication } from "./useLiveApplication";
+import { WorkloadView } from "./WorkloadView";
 
 interface Props {
   app: AppSummary;
@@ -40,57 +44,10 @@ const STATES: { value: ResourceFilter; title: string }[] = [
   { value: "progressing", title: "Progressing" },
 ];
 
-function accessories({ node, parent }: TreeRow, flat: boolean): List.Item.Accessory[] {
-  const out: List.Item.Accessory[] = [];
-  const { "Status Reason": status, Containers: ready, "Restart Count": restarts, Revision: revision } = node.info;
-  if (flat && parent) {
-    out.push({ text: `in ${parent.name}`, tooltip: `${parent.kind} ${parent.name}` });
-  }
-  if (node.managed?.requiresPruning) {
-    out.push({ tag: { value: "prune", color: Color.Orange }, tooltip: "In the cluster, but no longer in git" });
-  }
-  if (node.managed?.hook) {
-    out.push({ tag: { value: "hook", color: Color.SecondaryText } });
-  }
-  if (node.managed?.status === "OutOfSync") {
-    out.push({ tag: { value: "out of sync", color: Color.Yellow } });
-  }
-  if (restarts && restarts !== "0") {
-    out.push({ text: { value: `${restarts} restarts`, color: Color.Orange } });
-  }
-  if (status && status !== "Running") {
-    out.push({
-      tag: { value: status, color: nodeNeedsAttention(node) ? Color.Red : Color.SecondaryText },
-      tooltip: node.healthMessage,
-    });
-  } else if (node.health && node.health !== "Healthy") {
-    out.push({
-      tag: { value: node.health, color: healthIcon(node.health).tintColor },
-      tooltip: node.healthMessage,
-    });
-  }
-  if (ready) {
-    out.push({ text: ready, tooltip: "Containers ready" });
-  }
-  if (revision) {
-    out.push({ text: revision });
-  }
-  if (node.createdAt) {
-    out.push({ date: new Date(node.createdAt), tooltip: `Created ${new Date(node.createdAt).toLocaleString()}` });
-  }
-  return out;
-}
-
-/** Raycast trims ordinary spaces, so the indent is made of ones it keeps. */
-function indent(depth: number): string {
-  return depth === 0 ? "" : `${"\u2003".repeat(depth - 1)}└\u2002`;
-}
-
 export function ApplicationView({ app, instance, onRefresh }: Props) {
   const { push } = useNavigation();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ResourceFilter>("all");
-  const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const { detail, nodes, error, loading, reload } = useLiveApplication(app, instance);
   const current: AppSummary | AppDetail = detail ?? app;
@@ -100,9 +57,19 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
   }, [app]);
 
   const flat = filter !== "all" || query.trim().length > 0;
-  const tree = useMemo(() => buildTree(nodes, showAll), [nodes, showAll]);
+  const overview = useMemo(() => buildOverview(nodes), [nodes]);
   const matches = useMemo(() => (flat ? findResources(nodes, filter, query) : []), [flat, nodes, filter, query]);
-  const attention = useMemo(() => findResources(nodes, "attention", ""), [nodes]);
+  const summaries = useMemo(
+    () =>
+      new Map(
+        [...overview.attention, ...overview.sections.flatMap(({ items }) => items)].map((item) => [
+          refKey(item.node),
+          item,
+        ]),
+      ),
+    [overview],
+  );
+  const width = useMemo(() => podWidth(summaries.values()), [summaries]);
   const kinds = useMemo(() => countKinds(nodes), [nodes]);
 
   function changed() {
@@ -117,46 +84,69 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
   };
 
   const appActions = <AppActions app={current} instance={instance} onChanged={changed} />;
-  const viewActions = (
-    <ActionPanel.Section title="View">
-      <Action
-        title={showAll ? "Hide Background Resources" : "Show Every Resource"}
-        icon={showAll ? Icon.EyeDisabled : Icon.Eye}
-        shortcut={{ modifiers: ["cmd", "shift"], key: "." }}
-        onAction={() => setShowAll(!showAll)}
-      />
-    </ActionPanel.Section>
-  );
 
-  function row(entry: TreeRow, prefix: string, isFlat: boolean) {
-    const { node, depth, parent } = entry;
-    const id = `${prefix}${node.uid ?? refKey(node)}`;
+  function actionsFor(id: string, { node, parent }: Match, onOpen?: () => void) {
+    return (
+      <ActionPanel>
+        <ResourceActions
+          app={current}
+          instance={instance}
+          node={node}
+          parent={parent}
+          onChanged={changed}
+          detailsOnly={id !== selected}
+          onOpen={onOpen}
+        />
+        {id === selected ? <EssentialAppActions app={current} instance={instance} onChanged={changed} /> : null}
+      </ActionPanel>
+    );
+  }
+
+  function summaryRow(summary: ResourceSummary, showKind = false) {
+    const { node, parts, pods, problem } = summary;
+    const id = refKey(node);
+    // A Service has nothing under it worth a screen of its own, so it goes straight to its details.
+    const onOpen =
+      parts.length > 0 || pods
+        ? () =>
+            push(
+              <WorkloadView
+                app={current}
+                instance={instance}
+                summary={summary}
+                seed={{ detail, nodes }}
+                onChanged={changed}
+              />,
+            )
+        : undefined;
     return (
       <List.Item
         key={id}
         id={id}
-        icon={kindIcon(node.kind, node.health)}
-        title={`${isFlat ? "" : indent(depth)}${node.name}`}
-        subtitle={node.kind}
-        accessories={accessories(entry, isFlat)}
-        actions={
-          <ActionPanel>
-            <ResourceActions
-              app={current}
-              instance={instance}
-              node={node}
-              parent={parent}
-              onChanged={changed}
-              detailsOnly={id !== selected}
-            />
-            {id === selected ? (
-              <>
-                {appActions}
-                {viewActions}
-              </>
-            ) : null}
-          </ActionPanel>
-        }
+        icon={statusDot(node.health, problem)}
+        title={node.name}
+        subtitle={showKind ? node.kind : undefined}
+        accessories={summaryAccessories(summary, width)}
+        actions={actionsFor(id, { node, parent: undefined }, onOpen)}
+      />
+    );
+  }
+
+  function matchRow(match: Match) {
+    const { node, parent } = match;
+    const summary = parent ? undefined : summaries.get(refKey(node));
+    if (summary) {
+      return summaryRow(summary);
+    }
+    const id = `match:${node.uid ?? refKey(node)}`;
+    return (
+      <List.Item
+        key={id}
+        id={id}
+        icon={statusDot(node.health)}
+        title={node.name}
+        accessories={partAccessories(node)}
+        actions={actionsFor(id, match)}
       />
     );
   }
@@ -170,27 +160,22 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
       onSearchTextChange={setQuery}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
       navigationTitle={`${app.name} on ${instance.name}`}
-      searchBarPlaceholder="Search by name, kind, image or status"
+      searchBarPlaceholder={`Search ${app.name}`}
       searchBarAccessory={
         <List.Dropdown
-          tooltip="Which resources to show"
+          tooltip="Filter resources (⌘P)"
           value={filter}
           onChange={(value) => setFilter(value as ResourceFilter)}
         >
-          <List.Dropdown.Item value="all" title="All resources" icon={Icon.List} />
+          <List.Dropdown.Item value="all" title="Filter: All" icon={Icon.Filter} />
           <List.Dropdown.Section title="State">
             {STATES.map(({ value, title }) => (
-              <List.Dropdown.Item key={value} value={value} title={title} />
+              <List.Dropdown.Item key={value} value={value} title={`${title} (${countMatches(nodes, value)})`} />
             ))}
           </List.Dropdown.Section>
           <List.Dropdown.Section title="Kind">
             {kinds.map(({ kind, count }) => (
-              <List.Dropdown.Item
-                key={kind}
-                value={`kind:${kind}`}
-                title={`${kind} (${count})`}
-                icon={kindIcon(kind, undefined)}
-              />
+              <List.Dropdown.Item key={kind} value={`kind:${kind}`} title={`${kind} (${count})`} />
             ))}
           </List.Dropdown.Section>
         </List.Dropdown>
@@ -209,9 +194,11 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
       ) : null}
 
       {flat ? (
-        <List.Section title="Matches" subtitle={String(matches.length)}>
-          {matches.map((entry) => row(entry, "match:", true))}
-        </List.Section>
+        groupByKind(matches).map((group) => (
+          <List.Section key={group.title} title={group.title} subtitle={String(group.items.length)}>
+            {group.items.map(matchRow)}
+          </List.Section>
+        ))
       ) : (
         <>
           <List.Section title="Application">
@@ -235,16 +222,19 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
             ) : null}
             <List.Item
               id="overview"
-              icon={healthIcon(current.health)}
-              title={`${current.health}, ${current.sync === "OutOfSync" ? "out of sync" : current.sync.toLowerCase()}`}
-              subtitle={[current.project, current.destinationNamespace].filter(Boolean).join(" / ")}
-              accessories={[
-                { tag: { value: current.autoSync ? "auto-sync" : "manual sync", color: Color.SecondaryText } },
-                { icon: syncIcon(current.sync), tooltip: `Sync: ${current.sync}` },
-                ...(detail?.lastSyncDeployedAt
-                  ? [{ date: new Date(detail.lastSyncDeployedAt), tooltip: "Last deployed" }]
-                  : []),
-              ]}
+              icon={statusDot(current.health, current.sync === "OutOfSync" ? "Out of sync" : undefined)}
+              title={`${current.health} and ${current.sync === "OutOfSync" ? "out of sync" : current.sync.toLowerCase()}`}
+              subtitle={current.autoSync ? "Syncs by itself" : "Synced by hand"}
+              accessories={
+                detail?.lastSyncDeployedAt
+                  ? [
+                      {
+                        text: `deployed ${ageSince(detail.lastSyncDeployedAt)}`,
+                        tooltip: new Date(detail.lastSyncDeployedAt).toLocaleString(),
+                      },
+                    ]
+                  : []
+              }
               actions={
                 <ActionPanel>
                   <Action
@@ -253,7 +243,6 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
                     onAction={() => push(<ApplicationDetail app={current} instance={instance} onRefresh={changed} />)}
                   />
                   {appActions}
-                  {viewActions}
                 </ActionPanel>
               }
             />
@@ -272,35 +261,16 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
               />
             ))}
           </List.Section>
-          {attention.length > 0 ? (
-            <List.Section title="Needs attention" subtitle={String(attention.length)}>
-              {attention.map((entry) => row(entry, "attention:", true))}
+          {overview.attention.length > 0 ? (
+            <List.Section title="Needs attention" subtitle={String(overview.attention.length)}>
+              {overview.attention.map((summary) => summaryRow(summary, true))}
             </List.Section>
           ) : null}
-          {tree.sections.map((section) => (
-            <List.Section key={section.title} title={section.title} subtitle={String(section.rows.length)}>
-              {section.rows.map((entry) => row(entry, "", false))}
+          {overview.sections.map((section) => (
+            <List.Section key={section.title} title={section.title} subtitle={String(section.items.length)}>
+              {section.items.map((summary) => summaryRow(summary))}
             </List.Section>
           ))}
-          {tree.hidden > 0 ? (
-            <List.Section title="Not shown">
-              <List.Item
-                icon={{ source: Icon.EyeDisabled, tintColor: Color.SecondaryText }}
-                title={`${tree.hidden} old ReplicaSets and background resources`}
-                actions={
-                  <ActionPanel>
-                    <Action title="Show Every Resource" icon={Icon.Eye} onAction={() => setShowAll(true)} />
-                    <Action
-                      title="Reload"
-                      icon={Icon.ArrowClockwise}
-                      shortcut={Keyboard.Shortcut.Common.Refresh}
-                      onAction={reload}
-                    />
-                  </ActionPanel>
-                }
-              />
-            </List.Section>
-          ) : null}
         </>
       )}
     </List>

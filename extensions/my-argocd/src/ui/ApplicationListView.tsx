@@ -8,16 +8,16 @@
  */
 
 import { Action, ActionPanel, Icon, List } from "@raycast/api";
-import type { ComponentProps } from "react";
 import { useMemo, useState } from "react";
 import { UnreachableError } from "../lib/argocd/errors";
 import { AuthError } from "../lib/auth/provider";
 import type { AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
-import { parseQuery } from "../lib/search/filter";
+import { filterTitle, parseQuery, passesFilters } from "../lib/search/filter";
 import { appKey, defaultOrder, rankApps } from "../lib/search/score";
 import { ApplicationListItem } from "./ApplicationListItem";
 import { FailedInstanceItem } from "./FailedInstanceItem";
+import { FilterActions, FilterDropdown, type ScopeChoice, useFilters } from "./filters";
 import { humanAge } from "./statusVisuals";
 import type { InstanceState } from "./useApplications";
 import { usePins } from "./usePins";
@@ -30,9 +30,8 @@ interface Props {
   onRefresh: (instanceId?: string) => void;
   onLogin: (instance: ArgoInstance) => void;
   navigationTitle?: string;
-  // Taken from the component rather than rebuilt from List.Dropdown: an equivalent-looking
-  // ReactElement<DropdownProps> is not assignable to it under newer @types/react.
-  searchBarAccessory?: ComponentProps<typeof List>["searchBarAccessory"];
+  /** Which instances to search, when there is a choice. */
+  scope?: ScopeChoice;
   /** Restricts the rows without hiding the instance sections. */
   filter?: (app: AppSummary) => boolean;
   emptyTitle?: string;
@@ -54,6 +53,22 @@ function stateSubtitle(state: InstanceState): string {
   return age ?? "loading";
 }
 
+/** What is in the list and what is wrong with it, or what it's filtered by, and the key for either. */
+function sectionFacts(all: AppSummary[], shown: number, chosen: readonly string[]): string[] {
+  const count = shown === all.length ? `${all.length} apps` : `${shown} of ${all.length} apps`;
+  if (chosen.length > 0) {
+    return [count, chosen.map(filterTitle).join(" + "), "⌘⇧F to clear"];
+  }
+  const outOfSync = all.filter((app) => app.sync === "OutOfSync").length;
+  const degraded = all.filter((app) => app.health === "Degraded").length;
+  return [
+    count,
+    ...(degraded > 0 ? [`${degraded} degraded`] : []),
+    ...(outOfSync > 0 ? [`${outOfSync} out of sync`] : []),
+    "⌘F to filter",
+  ];
+}
+
 export function ApplicationListView({
   states,
   loading,
@@ -62,7 +77,7 @@ export function ApplicationListView({
   onRefresh,
   onLogin,
   navigationTitle,
-  searchBarAccessory,
+  scope,
   filter,
   emptyTitle,
 }: Props) {
@@ -73,10 +88,16 @@ export function ApplicationListView({
 
   const instanceById = useMemo(() => new Map(states.map((state) => [state.instance.id, state.instance])), [states]);
 
-  const apps = useMemo(() => {
+  const everything = useMemo(() => {
     const all = states.flatMap((state) => state.apps);
-    return all.filter((app) => (!filter || filter(app)) && (!test || test(app)));
-  }, [states, filter, test]);
+    return filter ? all.filter(filter) : all;
+  }, [states, filter]);
+  const filters = useFilters(everything);
+
+  const apps = useMemo(
+    () => everything.filter((app) => passesFilters(app, filters.chosen) && (!test || test(app))),
+    [everything, filters.chosen, test],
+  );
 
   const ranked = useMemo(
     () => (text === "" ? defaultOrder(apps, [...pins, ...recentKeys], limit) : rankApps(apps, text, { limit })),
@@ -96,8 +117,8 @@ export function ApplicationListView({
     return map;
   }, [ranked]);
 
-  const total = states.reduce((sum, state) => sum + state.apps.length, 0);
   const showInstance = states.length > 1;
+  const showProject = new Set(everything.map((app) => app.project)).size > 1;
   const searching = query.trim().length > 0;
 
   /**
@@ -123,18 +144,23 @@ export function ApplicationListView({
       isLoading={loading}
       filtering={false}
       throttle={false}
-      searchBarPlaceholder="Search applications, or try is:degraded or project:name"
+      searchBarPlaceholder="Search applications"
       onSearchTextChange={setQuery}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
       navigationTitle={navigationTitle}
-      searchBarAccessory={searchBarAccessory}
+      searchBarAccessory={<FilterDropdown filters={filters} total={everything.length} scope={scope} />}
     >
       <List.EmptyView
         icon={Icon.MagnifyingGlass}
-        title={emptyTitle ?? (total === 0 ? "No applications cached yet" : "Nothing matches")}
-        description="Refresh to query the instances again."
+        title={emptyTitle ?? (everything.length === 0 ? "No applications cached yet" : "Nothing matches")}
+        description={
+          filters.chosen.length > 0
+            ? `Only showing: ${filters.chosen.map(filterTitle).join(", ")}`
+            : "Refresh to query the instances again."
+        }
         actions={
           <ActionPanel>
+            <FilterActions filters={filters} />
             <Action title="Refresh All Instances" icon={Icon.ArrowClockwise} onAction={() => onRefresh()} />
           </ActionPanel>
         }
@@ -150,8 +176,15 @@ export function ApplicationListView({
         return (
           <List.Section
             key={state.instance.id}
-            title={showInstance ? state.instance.name : "Applications"}
-            subtitle={`${rows.length} shown, ${stateSubtitle(state)}`}
+            title={state.instance.name}
+            subtitle={[
+              ...sectionFacts(
+                everything.filter((app) => app.instanceId === state.instance.id),
+                rows.length,
+                filters.chosen,
+              ),
+              stateSubtitle(state),
+            ].join("  ·  ")}
           >
             {searching ? null : failureRow(state, rows.length)}
             {rows.map((app) => {
@@ -165,10 +198,12 @@ export function ApplicationListView({
                   app={app}
                   instance={instance}
                   showInstance={showInstance}
+                  showProject={showProject}
                   selected={selected === appKey(app)}
                   pinned={pins.includes(appKey(app))}
                   onTogglePin={togglePin}
                   listed={listed}
+                  filterActions={<FilterActions filters={filters} />}
                   onRefresh={onRefresh}
                 />
               );

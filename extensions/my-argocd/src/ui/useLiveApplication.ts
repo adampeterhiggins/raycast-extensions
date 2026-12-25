@@ -26,10 +26,12 @@ export interface LiveApplication {
 export function useLiveApplication(
   { name, namespace }: Pick<AppSummary, "name" | "namespace">,
   instance: ArgoInstance,
+  /** What the screen before already has, so this one opens with something in it. */
+  seed?: Pick<LiveApplication, "detail" | "nodes">,
 ): LiveApplication & { reload: () => void } {
   const [state, setState] = useState<LiveApplication>({
-    detail: undefined,
-    nodes: [],
+    detail: seed?.detail,
+    nodes: seed?.nodes ?? [],
     error: undefined,
     loading: true,
   });
