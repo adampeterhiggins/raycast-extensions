@@ -94,6 +94,12 @@ async function login(vault: VaultInstance): Promise<string> {
   }
 
   const vaultAuthUrlResponse = await callOidcAuthUrl(`http://localhost:${localPort}/oidc/callback`);
+  if (!vaultAuthUrlResponse.data.auth_url) {
+    // Vault answers with an empty link, and only logs the reason
+    throw new Error(
+      `${vault.name} could not create a sign-in link. Its OIDC provider may be unreachable from Vault, or its role may not allow this extension's callback URL. Vault's logs say which.`
+    );
+  }
   const authRequest = await client.authorizationRequest({
     endpoint: `http://localhost:${localPort}/authorize`,
     clientId: "vault",
