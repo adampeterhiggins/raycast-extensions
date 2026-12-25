@@ -10,6 +10,7 @@ import {
   countKinds,
   countMatches,
   findResources,
+  groupByKind,
   refKey,
   type Match,
   type ResourceFilter,
@@ -23,7 +24,7 @@ import { ApplicationDetail } from "./ApplicationDetail";
 import { FailedInstanceItem } from "./FailedInstanceItem";
 import { loginToInstance } from "./loginToInstance";
 import { ResourceActions } from "./ResourceActions";
-import { partAccessories, summaryAccessories } from "./rows";
+import { partAccessories, podWidth, summaryAccessories } from "./rows";
 import { ageSince, phaseIcon, statusDot } from "./statusVisuals";
 import { pushRecentKey } from "./storage";
 import { SyncStatus } from "./SyncStatus";
@@ -68,6 +69,7 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
       ),
     [overview],
   );
+  const width = useMemo(() => podWidth(summaries.values()), [summaries]);
   const kinds = useMemo(() => countKinds(nodes), [nodes]);
 
   function changed() {
@@ -100,7 +102,7 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
     );
   }
 
-  function summaryRow(summary: ResourceSummary) {
+  function summaryRow(summary: ResourceSummary, showKind = false) {
     const { node, parts, pods, problem } = summary;
     const id = refKey(node);
     // A Service has nothing under it worth a screen of its own, so it goes straight to its details.
@@ -123,8 +125,8 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
         id={id}
         icon={statusDot(node.health, problem)}
         title={node.name}
-        subtitle={node.kind}
-        accessories={summaryAccessories(summary)}
+        subtitle={showKind ? node.kind : undefined}
+        accessories={summaryAccessories(summary, width)}
         actions={actionsFor(id, { node, parent: undefined }, onOpen)}
       />
     );
@@ -143,7 +145,6 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
         id={id}
         icon={statusDot(node.health)}
         title={node.name}
-        subtitle={node.kind}
         accessories={partAccessories(node)}
         actions={actionsFor(id, match)}
       />
@@ -193,9 +194,11 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
       ) : null}
 
       {flat ? (
-        <List.Section title="Matches" subtitle={String(matches.length)}>
-          {matches.map(matchRow)}
-        </List.Section>
+        groupByKind(matches).map((group) => (
+          <List.Section key={group.title} title={group.title} subtitle={String(group.items.length)}>
+            {group.items.map(matchRow)}
+          </List.Section>
+        ))
       ) : (
         <>
           <List.Section title="Application">
@@ -260,12 +263,12 @@ export function ApplicationView({ app, instance, onRefresh }: Props) {
           </List.Section>
           {overview.attention.length > 0 ? (
             <List.Section title="Needs attention" subtitle={String(overview.attention.length)}>
-              {overview.attention.map(summaryRow)}
+              {overview.attention.map((summary) => summaryRow(summary, true))}
             </List.Section>
           ) : null}
           {overview.sections.map((section) => (
             <List.Section key={section.title} title={section.title} subtitle={String(section.items.length)}>
-              {section.items.map(summaryRow)}
+              {section.items.map((summary) => summaryRow(summary))}
             </List.Section>
           ))}
         </>

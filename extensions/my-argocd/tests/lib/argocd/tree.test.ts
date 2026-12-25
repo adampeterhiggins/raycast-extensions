@@ -5,7 +5,7 @@ import {
   canRestart,
   countKinds,
   findResources,
-  sectionOf,
+  pluralKind,
 } from "../../../src/lib/argocd/tree";
 import type { ResourceStatus } from "../../../src/lib/argocd/types";
 
@@ -60,8 +60,8 @@ describe("buildOverview", () => {
     );
     expect(attention).toEqual([]);
     expect(sections.map(({ title, items }) => [title, items.map(({ node }) => node.name)])).toEqual([
-      ["Workloads", ["api"]],
-      ["Networking", ["web"]],
+      ["Deployments", ["api"]],
+      ["Services", ["web"]],
     ]);
     expect(sections[0]?.items[0]).toMatchObject({
       pods: { ready: 1, total: 2 },
@@ -150,8 +150,17 @@ it("lists the kinds present, workloads first", () => {
   ]);
 });
 
-it("puts a kind it has never heard of under Other, and doesn't offer to restart it", () => {
-  expect(sectionOf("Widget")).toBe("Other");
+it("doesn't offer to restart another project's Deployment", () => {
   expect(canRestart({ group: "example.com", kind: "Deployment" })).toBe(false);
   expect(canRestart({ group: "apps", kind: "Deployment" })).toBe(true);
+});
+
+it("names several of a kind", () => {
+  expect(["Service", "Ingress", "NetworkPolicy", "Gateway", "Endpoints"].map(pluralKind)).toEqual([
+    "Services",
+    "Ingresses",
+    "NetworkPolicies",
+    "Gateways",
+    "Endpoints",
+  ]);
 });

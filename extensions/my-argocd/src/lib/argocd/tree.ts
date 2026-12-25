@@ -143,41 +143,37 @@ export function nodeNeedsAttention(node: ResourceNode): boolean {
  */
 const SCAFFOLDING = new Set(["ReplicaSet", "ControllerRevision", "Endpoints", "EndpointSlice"]);
 
-const SECTIONS: readonly (readonly [title: string, kinds: readonly string[]])[] = [
-  ["Applications", ["Application", "ApplicationSet"]],
-  [
-    "Workloads",
-    [
-      "Deployment",
-      "StatefulSet",
-      "DaemonSet",
-      "Rollout",
-      "CronJob",
-      "Job",
-      "ReplicaSet",
-      "Pod",
-      "HorizontalPodAutoscaler",
-      "ScaledObject",
-      "ScaledJob",
-      "PodDisruptionBudget",
-    ],
-  ],
-  [
-    "Networking",
-    ["Ingress", "HTTPRoute", "GRPCRoute", "Gateway", "VirtualService", "Service", "Endpoints", "EndpointSlice"],
-  ],
-  ["Configuration", ["ConfigMap", "Secret", "ExternalSecret", "SealedSecret", "SecretStore"]],
-  ["Storage", ["PersistentVolumeClaim", "PersistentVolume", "StorageClass"]],
-  ["Access", ["ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"]],
+/** What people open an application for comes first. A kind that isn't here goes last. */
+const KIND_ORDER: readonly string[] = [
+  ...["Application", "ApplicationSet"],
+  ...["Deployment", "StatefulSet", "DaemonSet", "Rollout", "CronJob", "Job", "ReplicaSet", "Pod"],
+  ...["Ingress", "HTTPRoute", "GRPCRoute", "Gateway", "VirtualService", "Service", "Endpoints", "EndpointSlice"],
+  ...["HorizontalPodAutoscaler", "ScaledObject", "ScaledJob", "PodDisruptionBudget"],
+  ...["ConfigMap", "Secret", "ExternalSecret", "SealedSecret", "SecretStore"],
+  ...["PersistentVolumeClaim", "PersistentVolume", "StorageClass"],
+  ...["ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"],
 ];
-const OTHER = "Other";
 
-export function sectionOf(kind: string): string {
-  return SECTIONS.find(([, kinds]) => kinds.includes(kind))?.[0] ?? OTHER;
+export function pluralKind(kind: string): string {
+  if (/(s|x|ch|sh)$/.test(kind)) {
+    return kind === "Endpoints" ? kind : `${kind}es`;
+  }
+  return /[^aeiou]y$/.test(kind) ? `${kind.slice(0, -1)}ies` : `${kind}s`;
+}
+
+/** Under a heading for each kind, so that no row has to say its own. */
+export function groupByKind<T extends { node: ResourceNode }>(items: readonly T[]): { title: string; items: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    groups.set(item.node.kind, [...(groups.get(item.node.kind) ?? []), item]);
+  }
+  return [...groups]
+    .sort(([a], [b]) => kindOrder(a) - kindOrder(b) || a.localeCompare(b))
+    .map(([kind, group]) => ({ title: pluralKind(kind), items: group }));
 }
 
 function kindOrder(kind: string): number {
-  const index = SECTIONS.flatMap(([, kinds]) => kinds).indexOf(kind);
+  const index = KIND_ORDER.indexOf(kind);
   return index === -1 ? Number.MAX_SAFE_INTEGER : index;
 }
 
@@ -275,13 +271,10 @@ export function buildOverview(nodes: ResourceNode[]): Overview {
   const shown = summaries
     .filter(({ node, problem }) => problem !== undefined || node.managed !== undefined || !SCAFFOLDING.has(node.kind))
     .sort((a, b) => byKindThenName(a.node, b.node));
-  const sections = [...SECTIONS.map(([title]) => title), OTHER]
-    .map((title) => ({
-      title,
-      items: shown.filter(({ node, problem }) => problem === undefined && sectionOf(node.kind) === title),
-    }))
-    .filter(({ items }) => items.length > 0);
-  return { attention: shown.filter(({ problem }) => problem !== undefined), sections };
+  return {
+    attention: shown.filter(({ problem }) => problem !== undefined),
+    sections: groupByKind(shown.filter(({ problem }) => problem === undefined)),
+  };
 }
 
 /** What the filter menu offers: a state, or one kind. */

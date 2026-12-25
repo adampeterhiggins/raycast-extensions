@@ -223,8 +223,8 @@ sync already chosen.
 
 ## 🌳 Inside an application
 
-`↵` shows one line for each thing in the application. A Deployment's line has how many of its pods are
-ready and when it was last updated. Anything with a problem moves to the top, with the reason. It updates by
+`↵` shows one line for each thing in the application. A Deployment's line has when it was last
+updated and how many of its pods are ready. Anything with a problem moves to the top, with the reason. It updates by
 itself, every 3 seconds during a rollout and every 15 otherwise.
 
 `↵` on a Deployment, CronJob or anything else that runs pods opens its own screen: the pods, then what there

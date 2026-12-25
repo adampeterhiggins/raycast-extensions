@@ -41,7 +41,7 @@ async function open(element: ReactElement): Promise<Screen> {
 async function openApplication(instance: ArgoInstance = INSTANCE): Promise<Screen> {
   const app: AppSummary = await makeClient(instance).getApplication("shop-api", "argocd");
   const view = await open(<ApplicationView app={app} instance={instance} />);
-  await view.until(() => view.sections.includes("Networking"), "the resources");
+  await view.until(() => view.sections.includes("Services"), "the resources");
   return view;
 }
 
@@ -56,7 +56,7 @@ async function openWorkload(instance: ArgoInstance = INSTANCE): Promise<Screen> 
 describe("an application's resources", () => {
   it("sums up a Deployment and its pods in one line, and puts what is wrong first", async () => {
     const view = await openApplication();
-    expect(view.sections).toEqual(["Application", "Needs attention", "Networking"]);
+    expect(view.sections).toEqual(["Application", "Needs attention", "Services"]);
     expect(view.rows).toEqual(["Degraded and out of sync", "api", "api"]);
     const [problem, , pods] = view.row("api").props.accessories;
     expect(problem.tag.value).toBe("CrashLoopBackOff");
@@ -81,7 +81,7 @@ describe("an application's resources", () => {
     await view.choose("kind:Service");
     expect(view.rows).toEqual(["api"]);
     await view.choose("outofsync");
-    expect(view.all("List.Item").map((row) => row.props.subtitle)).toEqual(["Deployment"]);
+    expect(view.sections).toEqual(["Deployments"]);
   });
 
   it("gives only the selected row every action", async () => {

@@ -129,12 +129,24 @@ export function humanAge(seconds: number): string {
   if (minutes < 90) {
     return `${minutes} min ago`;
   }
-  const hours = Math.round(minutes / 60);
-  return hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+  return `${Math.round(minutes / 60)} h ago`;
 }
 
+/** Always about as wide, so that ages under each other line up. */
 export function ageSince(iso: string): string {
-  return humanAge(Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)));
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const short =
+    minutes < 60
+      ? `${minutes}m`
+      : days < 2
+        ? `${Math.floor(minutes / 60)}h`
+        : days < 100
+          ? `${days}d`
+          : days < 700
+            ? `${Math.floor(days / 7)}w`
+            : `${Math.floor(days / 365)}y`;
+  return `${short} ago`;
 }
 
 /** How a resource is doing, as a dot, because a list of different shapes takes longer to scan. */

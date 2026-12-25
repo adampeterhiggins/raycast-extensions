@@ -6,7 +6,14 @@
 import { Action, ActionPanel, Color, Icon, List, useNavigation } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useMemo, useState, type ReactElement } from "react";
-import { buildOverview, hasLogs, refKey, type ResourceNode, type ResourceSummary } from "../lib/argocd/tree";
+import {
+  buildOverview,
+  hasLogs,
+  pluralKind,
+  refKey,
+  type ResourceNode,
+  type ResourceSummary,
+} from "../lib/argocd/tree";
 import type { AppSummary } from "../lib/argocd/types";
 import type { ArgoInstance } from "../lib/config/instances";
 import { EssentialAppActions } from "./AppActions";
@@ -27,13 +34,6 @@ interface Props {
   seed: Pick<LiveApplication, "detail" | "nodes">;
   onChanged: () => void;
 }
-
-const EXPLAINED: Readonly<Record<string, string>> = {
-  restart: "Replaces its pods, one after another",
-  scale: "Sets how many pods it runs",
-  pause: "Holds back the next rollout",
-  resume: "Lets rollouts continue",
-};
 
 /** `api-7c9f-x1` under `api` is `7c9f-x1`: the rest is the same on every row. */
 function shortName(node: ResourceNode, owner: ResourceNode): string {
@@ -76,14 +76,13 @@ export function WorkloadView({ app, instance, summary, seed, onChanged }: Props)
   );
   const outOfSync = node.managed?.status === "OutOfSync";
 
-  function task(title: string, subtitle: string, icon: Icon, onAction: () => void, color = Color.SecondaryText) {
+  function task(title: string, icon: Icon, onAction: () => void, color = Color.SecondaryText) {
     return (
       <List.Item
         key={title}
         id={`task:${title}`}
         icon={{ source: icon, tintColor: color }}
         title={title}
-        subtitle={subtitle}
         actions={
           <ActionPanel>
             <Action title={title} icon={icon} onAction={onAction} />
@@ -114,7 +113,7 @@ export function WorkloadView({ app, instance, summary, seed, onChanged }: Props)
       {kinds.map((kind) => {
         const group = parts.filter((part) => part.kind === kind);
         return (
-          <List.Section key={kind} title={`${kind}s`} subtitle={String(group.length)}>
+          <List.Section key={kind} title={pluralKind(kind)} subtitle={String(group.length)}>
             {group.map((part) => {
               const id = part.uid ?? refKey(part);
               return (
@@ -149,29 +148,17 @@ export function WorkloadView({ app, instance, summary, seed, onChanged }: Props)
 
       <List.Section title="Look at">
         {hasLogs(node)
-          ? task(
-              "Logs",
-              "From all its pods",
-              Icon.Terminal,
-              show(<LogsView app={app} instance={instance} node={node} />),
-            )
+          ? task("Logs", Icon.Terminal, show(<LogsView app={app} instance={instance} node={node} />))
           : null}
-        {task(
-          "Events",
-          "What Kubernetes did",
-          Icon.Bell,
-          show(<EventsList app={app} instance={instance} node={node} />),
-        )}
+        {task("Events", Icon.Bell, show(<EventsList app={app} instance={instance} node={node} />))}
         {task(
           "Details",
-          "Containers, images and manifest",
           Icon.Document,
           show(<ResourceDetail app={app} instance={instance} node={node} onChanged={changed} />),
         )}
         {outOfSync
           ? task(
               "Diff",
-              "Differs from git",
               Icon.PlusMinusDivideMultiply,
               show(
                 <ResourceDiffView
@@ -188,16 +175,9 @@ export function WorkloadView({ app, instance, summary, seed, onChanged }: Props)
 
       {instance.allowWrite ? (
         <List.Section title="Do">
-          {outOfSync
-            ? task("Sync Only This", "Applies what is in git", Icon.Repeat, () => void syncOnly(), Color.Yellow)
-            : null}
+          {outOfSync ? task("Sync Only This", Icon.Repeat, () => void syncOnly(), Color.Yellow) : null}
           {(actions ?? []).map((action) =>
-            task(
-              action.title,
-              EXPLAINED[action.name] ?? "",
-              action.name === "restart" ? Icon.RotateClockwise : Icon.Bolt,
-              () => void run(action),
-            ),
+            task(action.title, action.name === "restart" ? Icon.RotateClockwise : Icon.Bolt, () => void run(action)),
           )}
         </List.Section>
       ) : null}
